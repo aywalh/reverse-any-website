@@ -17,7 +17,7 @@
   ],
   "engines": { "node": ">=18" },
   "scripts": {
-    "test": "node --test tools/setup.test.mjs tests/extract.test.mjs",
+    "test": "node --test tools/setup.test.mjs tests/extract.test.mjs tests/scan.test.mjs",
     "capture": "node tools/capture.mjs",
     "fetch": "node tools/fetch-assets.mjs",
     "serve": "node tools/serve.mjs",

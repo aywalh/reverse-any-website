@@ -1,0 +1,35 @@
+@font-face {
+  font-family: "Inter Scan";
+  src: url("assets/inter-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+html, body { margin: 0; cursor: none; }
+body { font-family: "Inter Scan", system-ui, sans-serif; background: #0e0e12; color: #f2efe8; }
+
+.cursor {
+  position: fixed; left: 0; top: 0; width: 18px; height: 18px; margin: -9px 0 0 -9px;
+  border-radius: 50%; background: #ffb020; pointer-events: none; z-index: 99;
+}
+
+.hero { padding: 120px 48px 40px; }
+.hero-title { font-size: 88px; font-weight: 800; margin: 0; }
+
+.cards { display: flex; gap: 24px; padding: 24px 48px; }
+.card {
+  flex: 1; padding: 40px; border-radius: 16px; background: #1b1b22;
+  transition: transform 320ms ease, background-color 320ms ease;
+}
+.card:hover {
+  transform: translateY(-8px) scale(1.03);
+  background-color: #2a2a36;
+}
+
+.buttons { display: flex; gap: 16px; padding: 24px 48px; }
+button { font: inherit; padding: 14px 22px; border-radius: 999px; border: 0; background: #2a2a36; color: inherit; cursor: none; }
+.js-hover.is-glowing { box-shadow: 0 0 24px #ffb020; }
+
+.stage { padding: 24px 48px; }
+.spacer { height: 1200px; }
+.reveal { padding: 80px 48px; font-size: 40px; }

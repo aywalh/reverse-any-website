@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>scan fixture</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.min.js" } }</script>
+</head>
+<body>
+<div class="cursor" id="cursor"></div>
+
+<header class="hero">
+  <h1 class="hero-title">Scan me</h1>
+  <p class="hero-sub">Every feature on this page has to show up in scan.json.</p>
+</header>
+
+<section class="cards">
+  <div class="card">CSS hover one</div>
+  <div class="card">CSS hover two</div>
+  <div class="card">CSS hover three</div>
+  <div class="card tilt">Tilt (minified bundle + source map)</div>
+</section>
+
+<section class="buttons">
+  <button class="js-hover" id="glow">JS hover</button>
+  <button class="sfx-click" id="click-sound">Click sound (mp3)</button>
+  <button class="sfx-synth" id="synth-sound">Synth beep (WebAudio)</button>
+</section>
+
+<nav class="buttons"><a href="about.html">About page</a></nav>
+
+<section class="stage">
+  <canvas id="gl" width="480" height="320"></canvas>
+</section>
+
+<section class="spacer"></section>
+<section class="reveal"><h2>Revealed on scroll</h2></section>
+<section class="spacer"></section>
+
+<script src="vendor/gsap.min.js"></script>
+<script src="vendor/ScrollTrigger.min.js"></script>
+<script src="app.js"></script>
+<script src="dist/bundle.js"></script>
+<script type="module" src="scene.js"></script>
+</body>
+</html>

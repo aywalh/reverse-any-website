@@ -25,6 +25,7 @@ const COMMANDS = {
   extract:    ['tools/extract.mjs',    '<url> --selector <css>',      'Measure and isolate one element instead of the whole page'],
   rebuild:    ['tools/rebuild.mjs',    '<extraction-dir> [--shot]',   'Write an independent version from the measurement'],
   export:     ['tools/export.mjs',     '<extraction-dir> [--all]',    'Video, single file and ZIP of an extraction'],
+  scan:       ['tools/scan.mjs',       '<url|clone-dir> [--interact]', 'Find everything a page is made of: file + code + file:line'],
   showcase:   ['tools/showcase.mjs',   '<extraction-dir> [--serve]',  'A page showing what was found — and what was not'],
 };
 
@@ -34,7 +35,7 @@ const GROUP = {
   'Full clone — reconstruct a whole page and counter-measure it':
     ['capture', 'localize', 'fetch', 'serve', 'verify', 'interact', 'responsive', 'motion', 'depth', 'diff', 'pxdiff'],
   'Selective extraction — single elements, animations and interactions':
-    ['extract', 'rebuild', 'export', 'showcase'],
+    ['extract', 'rebuild', 'export', 'showcase', 'scan'],
   'Setup and interface':
     ['install', 'ui'],
 };

@@ -5,6 +5,7 @@ import { chromium } from 'playwright';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { emit } from './_emit.mjs';
 import { join } from 'node:path';
+import { GLOBALS } from './globals.mjs';
 
 const URL_ = process.argv[2];
 const OUT = process.argv[3] ?? 'capture/original';
@@ -14,11 +15,6 @@ if (!URL_) {
 }
 mkdirSync(OUT, { recursive: true });
 
-const GLOBALS = [
-  'gsap', 'ScrollTrigger', 'Swiper', 'lottie', 'bodymovin', 'lenis', 'Lenis',
-  'THREE', 'rive', 'Rive', 'PIXI', 'BABYLON', 'Splat', 'anime', 'Motion',
-  'LocomotiveScroll', 'barba', 'Alpine', 'React', 'Vue', '__NEXT_DATA__', '__remixContext',
-];
 
 const probe = () => ({
   title: document.title,
