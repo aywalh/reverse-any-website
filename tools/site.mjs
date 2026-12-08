@@ -6,6 +6,7 @@
 //   scroll.webm   the page scrolled top to bottom, recorded
 //   frames/NN.jpg 12 small pictures along that scroll (hover previews)
 //   clone/        an offline copy (parity localize + fetch), unless --no-clone
+//   scan.json     what the copy is made of (parity scan --interact), unless --no-clone
 //   entry.json    what it is: url, title, colours, fonts, the files above
 // With --json every step is one line {ev:"step", msg} and the last one {ev:"done", entry}.
 import { chromium, devices } from 'playwright';
@@ -156,6 +157,11 @@ if (!entry.error && !args.includes('--no-clone')) {
   if (l.status === 0 && existsSync(join(clone, 'index.html'))) {
     entry.clone = 'clone';
     if (f && f.status !== 0) entry.cloneNote = (f.stderr || f.stdout || '').trim().split('\n').pop();
+    // what the page is made of, read from the offline copy (Inspo's "Inside" and "Page")
+    step('Looking inside');
+    const sc = run('scan', clone, '--out', join(OUT, 'scan.json'), '--interact');
+    if (sc.status === 0 && existsSync(join(OUT, 'scan.json'))) entry.scan = 'scan.json';
+    else entry.scanNote = (sc.stderr || sc.stdout || 'scan failed').trim().split('\n').pop();
   } else {
     entry.cloneError = ((l.stderr || l.stdout || 'localize failed').trim().split('\n').pop());
   }
