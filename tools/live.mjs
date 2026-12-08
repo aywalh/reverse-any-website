@@ -105,6 +105,11 @@ async function pick(how) {
   info.rect = await page.evaluate(() => window.__inspo.rect(window.__inspoPick));
   const el = (await picked()).asElement();
   const shot = async () => (await el.screenshot({ animations: 'disabled' }).catch(() => null))?.toString('base64') ?? null;
+  const tr = await page.evaluate(() => getComputedStyle(window.__inspoPick).transition);
+  const ms = Math.min(1500, Math.max(0, ...[...tr.matchAll(/([\d.]+)(m?s)/g)].map(m => parseFloat(m[1]) * (m[2] === 's' ? 1000 : 1))) || 0);
+  // at rest means the pointer is not on it: you clicked it, so it is hovered right now
+  await page.mouse.move(0, 0);
+  await new Promise(r => setTimeout(r, ms + 80));
   // the page's own floating things (custom cursor, badges) stay out of the pictures
   await page.evaluate(() => { const p = window.__inspoPick; window.__inspoHid = [...document.querySelectorAll('body *')].filter(e => getComputedStyle(e).position === 'fixed' && !e.contains(p) && !p.contains(e)).map(e => [e, e.style.visibility]); window.__inspoHid.forEach(([e]) => { e.style.visibility = 'hidden'; }); });
   const rest = await shot();
@@ -124,8 +129,6 @@ async function pick(how) {
   if (nodeId) await cdp.send('CSS.forcePseudoState', { nodeId, forcedPseudoClasses: ['hover'] }).catch(() => {});
   const box = await el.boundingBox();
   if (box) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  const tr = await page.evaluate(() => getComputedStyle(window.__inspoPick).transition);
-  const ms = Math.min(1500, Math.max(0, ...[...tr.matchAll(/([\d.]+)(m?s)/g)].map(m => parseFloat(m[1]) * (m[2] === 's' ? 1000 : 1))) || 0);
   await new Promise(r => setTimeout(r, ms + 80));
   const hover = await shot();
   await page.evaluate(() => (window.__inspoHid ?? []).forEach(([e, v]) => { e.style.visibility = v; }));
@@ -134,6 +137,7 @@ async function pick(how) {
   await page.mouse.move(0, 0);
   const html = await page.evaluate(() => window.__inspoPick.outerHTML);
   const anims = await page.evaluate(() => window.__inspoPick.getAnimations({ subtree: true }).slice(0, 8).map(a => ({ name: a.animationName ?? a.transitionProperty ?? a.constructor.name, duration: a.effect?.getTiming().duration, easing: a.effect?.getTiming().easing })));
+  await sendMarks();   // picking may have scrolled: the outlines follow
   out({ ev: 'comp', ...info, html: html.length > 60000 ? html.slice(0, 60000) + '\n<!-- … cut at 60 000 characters -->' : html, rules: base, hoverRules, transition: tr, transitionMs: ms, anims, rest, hover, sameHover: rest === hover });
 }
 
@@ -174,7 +178,13 @@ rl.on('line', line => {
           await new Promise(r => setTimeout(r, 1400));
           return await page.mouse.move(2, 2, { steps: 4 });
         }
-        case 'marks': marks = m.sels ?? []; return await sendMarks();
+        case 'marks': {
+          marks = m.sels ?? [];
+          await sendMarks();
+          // again once the page's entrance animations (gsap.from …) have put things where they stay
+          setTimeout(() => { queue = queue.then(sendMarks).catch(() => {}); }, 1800);
+          return;
+        }
         case 'candidates': return await candidates();
         case 'quit': await browser?.close(); process.exit(0);
       }
