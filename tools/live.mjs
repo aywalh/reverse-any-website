@@ -8,7 +8,7 @@
 // in:  {cmd:"open", dir, page, w, h} {cmd:"size", w, h} {cmd:"move", x, y} {cmd:"wheel", x, y, dy}
 //      {cmd:"click", x, y} {cmd:"pick", x, y | sel} {cmd:"up"} {cmd:"down"} {cmd:"hover", sel}
 //      {cmd:"marks", sels:[...]} {cmd:"candidates"} {cmd:"quit"}
-//      {cmd:"seek", t} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
+//      {cmd:"seek", t, fast?} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
 // out: {ev:"ready"} {ev:"frame", w, h, data(base64 jpeg)} {ev:"hover", path, rect}
 //      {ev:"marks", rects:[[i,x,y,w,h]]} {ev:"comp", ...} {ev:"cands", list} {ev:"error", msg}
 //      {ev:"time", t, playing}   (after seek, and ~10x a second while a HyperFrames page plays)
@@ -204,6 +204,8 @@ rl.on('line', line => {
         case 'seek': {
           clearInterval(clock); clock = null; await ready();
           await page.evaluate(async t => { window.__player?.pause(); window.__player?.seek(t); await window.__hfWaitForSeekCompletion?.(); }, m.t).catch(fail);
+          // while the playhead is dragged ("fast") the screencast's frames are enough; the next seek is already waiting
+          if (m.fast) return await tell();
           // the screencast may have dropped the last change: send the settled picture itself
           await new Promise(r => setTimeout(r, 60));
           const shot = await page.screenshot({ type: 'jpeg', quality: 70 }).catch(() => null);
