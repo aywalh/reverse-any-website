@@ -8,7 +8,7 @@
 // in:  {cmd:"open", dir, page, w, h} {cmd:"size", w, h} {cmd:"move", x, y} {cmd:"wheel", x, y, dy}
 //      {cmd:"click", x, y} {cmd:"pick", x, y | sel} {cmd:"up"} {cmd:"down"} {cmd:"hover", sel}
 //      {cmd:"marks", sels:[...]} {cmd:"candidates"} {cmd:"quit"}
-//      {cmd:"seek", t, fast?} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
+//      {cmd:"seek", t, fast?} {cmd:"grab", t} -> {ev:"grab", t, data} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
 // out: {ev:"ready"} {ev:"frame", w, h, data(base64 jpeg)} {ev:"hover", path, rect}
 //      {ev:"marks", rects:[[i,x,y,w,h]]} {ev:"comp", ...} {ev:"cands", list} {ev:"error", msg}
 //      {ev:"time", t, playing}   (after seek, and ~10x a second while a HyperFrames page plays)
@@ -27,6 +27,8 @@ const ready = () => page.waitForFunction(() => window.__playerReady, null, { tim
 const player = async fn => { await ready(); return page.evaluate(fn).catch(fail); };
 const tell = async () => { const s = await page.evaluate(() => window.__player ? [window.__player.getTime(), window.__player.isPlaying()] : null).catch(() => null); if (s) out({ ev: 'time', t: s[0], playing: s[1] }); return s; };
 let browser, ctx, page, cdp, dir = '', marks = [], lastFrame = 0, w = 1200, h = 800;
+// after a grab the page stands somewhere else than the picture shown: no screencast frames until it is driven again
+let quiet = false;
 const sheets = new Map(); // styleSheetId -> { file, line }
 
 // in the page: a short, readable path for an element, and a selector that finds only it
@@ -82,6 +84,7 @@ async function open({ dir: d, page: p = 'index.html', w: W = 1200, h: H = 800 })
     cdp.on('Page.screencastFrame', f => {
       cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {});
       const now = Date.now();
+      if (quiet) return;
       if (now - lastFrame < 33) return; // ponytail: drop to ~30 fps; the next change sends a new frame
       lastFrame = now;
       out({ ev: 'frame', w: f.metadata.deviceWidth, h: f.metadata.deviceHeight, data: f.data });
@@ -201,7 +204,15 @@ rl.on('line', line => {
           return;
         }
         case 'candidates': return await candidates();
+        case 'grab': {
+          // one moment of a HyperFrames page as a picture, for scrubbing without waiting
+          clearInterval(clock); clock = null; quiet = true; await ready();
+          await page.evaluate(async t => { window.__player?.pause(); window.__player?.seek(t); await window.__hfWaitForSeekCompletion?.(); }, m.t).catch(fail);
+          const shot = await page.screenshot({ type: 'jpeg', quality: 60 }).catch(() => null);
+          return out({ ev: 'grab', t: m.t, data: shot?.toString('base64') ?? null });
+        }
         case 'seek': {
+          quiet = false;
           clearInterval(clock); clock = null; await ready();
           await page.evaluate(async t => { window.__player?.pause(); window.__player?.seek(t); await window.__hfWaitForSeekCompletion?.(); }, m.t).catch(fail);
           // while the playhead is dragged ("fast") the screencast's frames are enough; the next seek is already waiting
@@ -213,6 +224,7 @@ rl.on('line', line => {
           return await tell();
         }
         case 'play':
+          quiet = false;
           await player(() => window.__player?.play());
           clearInterval(clock);
           clock = setInterval(async () => { const s = await tell(); if (s && !s[1]) { clearInterval(clock); clock = null; } }, 100);
