@@ -62,7 +62,8 @@ async function open({ dir: d = '', page: p = 'index.html', url, w: W = 1200, h: 
   remote = !!url && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
   if (url && !remote) return fail('only a local address');
   if (!browser) {
-    browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] });
+    // a local app (Studio) keeps its sound; a clone stays muted
+    browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', ...(remote ? [] : ['--mute-audio'])] });
     ctx = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block' });
     await ctx.addInitScript(PAGE_FNS);
     await ctx.route('**/*', async route => {
