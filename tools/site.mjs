@@ -5,6 +5,7 @@
 //   desktop.jpg (1280×800, the cover)  desktop-full.jpg  mobile.jpg (390×844)
 //   scroll.webm   the page scrolled top to bottom, recorded
 //   frames/NN.jpg 12 small pictures along that scroll (hover previews)
+//   sections/NN.jpg one picture per section of the page (entry.sections: name, file, y, h)
 //   clone/        an offline copy (parity localize + fetch), unless --no-clone
 //   scan.json     what the copy is made of (parity scan --interact), unless --no-clone
 //   entry.json    what it is: url, title, colours, fonts, the files above
@@ -123,6 +124,37 @@ try {
     }
   }
   await page.waitForTimeout(800);
+  // its sections (the big bands down the page), each as its own picture: after the scroll,
+  // so what appears on scroll is there
+  step('Sections');
+  const bands = await page.evaluate(() => {
+    const W = innerWidth, V = innerHeight;
+    const big = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.height >= 120 && r.width >= W * 0.6 && s.position !== 'fixed' && s.display !== 'none'; };
+    let root = document.body;
+    while ([...root.children].filter(big).length === 1) root = [...root.children].find(big);
+    const out = [];
+    const take = el => {
+      const kids = [...el.children].filter(big);
+      // a tall wrapper (main, a page div) is opened up into its own bands
+      if (el.getBoundingClientRect().height > V * 2 && kids.length >= 2) return kids.forEach(take);
+      // an empty band (a spacer) isn't a section
+      if (!(el.innerText || '').trim() && !el.querySelector('img,canvas,video,svg,picture,iframe') && getComputedStyle(el).backgroundImage === 'none') return;
+      const r = el.getBoundingClientRect();
+      const name = (el.querySelector('h1,h2,h3')?.textContent || el.getAttribute('aria-label') || (el.innerText || '').trim().split(/\s+/).slice(0, 5).join(' ') || el.id || el.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 60);
+      out.push({ name, y: Math.round(r.top + scrollY), h: Math.round(r.height) });
+    };
+    [...root.children].filter(big).forEach(take);
+    return out.slice(0, 24);
+  }).catch(() => []);
+  entry.sections = [];
+  if (bands.length > 1) {
+    mkdirSync(join(OUT, 'sections'), { recursive: true });
+    for (const [i, s] of bands.entries()) {
+      const file = `sections/${String(i).padStart(2, '0')}.jpg`;
+      const ok = await page.screenshot({ path: join(OUT, file), type: 'jpeg', quality: 80, fullPage: true, clip: { x: 0, y: s.y, width: 1280, height: Math.min(s.h, 2400) } }).then(() => true, () => false);
+      if (ok) entry.sections.push({ name: s.name, file, y: s.y, h: s.h });
+    }
+  }
   await ctx.close();
   const vid = readdirSync(vdir).find(f => f.endsWith('.webm'));
   if (vid) { renameSync(join(vdir, vid), join(OUT, 'scroll.webm')); entry.recording = 'scroll.webm'; }
