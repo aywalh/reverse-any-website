@@ -8,8 +8,10 @@
 // in:  {cmd:"open", dir, page, w, h} {cmd:"size", w, h} {cmd:"move", x, y} {cmd:"wheel", x, y, dy}
 //      {cmd:"click", x, y} {cmd:"pick", x, y | sel} {cmd:"up"} {cmd:"down"} {cmd:"hover", sel}
 //      {cmd:"marks", sels:[...]} {cmd:"candidates"} {cmd:"quit"}
+//      {cmd:"seek", t} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
 // out: {ev:"ready"} {ev:"frame", w, h, data(base64 jpeg)} {ev:"hover", path, rect}
 //      {ev:"marks", rects:[[i,x,y,w,h]]} {ev:"comp", ...} {ev:"cands", list} {ev:"error", msg}
+//      {ev:"time", t, playing}   (after seek, and ~10x a second while a HyperFrames page plays)
 import { chromium } from 'playwright';
 import { readFileSync, statSync } from 'node:fs';
 import { join, normalize, extname } from 'node:path';
@@ -20,6 +22,10 @@ const ORIGIN = 'http://clone.local/';
 const out = o => process.stdout.write(JSON.stringify(o) + '\n');
 const fail = e => out({ ev: 'error', msg: String(e?.message ?? e).split('\n')[0] });
 
+let clock = null;
+const ready = () => page.waitForFunction(() => window.__playerReady, null, { timeout: 8000 }).catch(() => {});
+const player = async fn => { await ready(); return page.evaluate(fn).catch(fail); };
+const tell = async () => { const s = await page.evaluate(() => window.__player ? [window.__player.getTime(), window.__player.isPlaying()] : null).catch(() => null); if (s) out({ ev: 'time', t: s[0], playing: s[1] }); return s; };
 let browser, ctx, page, cdp, dir = '', marks = [], lastFrame = 0, w = 1200, h = 800;
 const sheets = new Map(); // styleSheetId -> { file, line }
 
@@ -59,7 +65,16 @@ async function open({ dir: d, page: p = 'index.html', w: W = 1200, h: H = 800 })
       let rel = decodeURIComponent(url.slice(ORIGIN.length).split(/[?#]/)[0]);
       let f = join(dir, normalize(rel).replace(/^(\.\.[/\\])+/, ''));
       try { if (statSync(f).isDirectory()) f = join(f, 'index.html'); } catch { return route.fulfill({ status: 404, body: '404' }); }
-      try { route.fulfill({ status: 200, body: readFileSync(f), contentType: MIME[extname(f).toLowerCase()] ?? 'application/octet-stream' }); }
+      const type = MIME[extname(f).toLowerCase()] ?? 'application/octet-stream';
+      // video and sound seek by asking for a part of the file
+      const range = /bytes=(\d*)-(\d*)/.exec(route.request().headers()['range'] ?? '');
+      try {
+        const body = readFileSync(f);
+        if (!range) return route.fulfill({ status: 200, body, contentType: type, headers: { 'accept-ranges': 'bytes' } });
+        const a = range[1] ? +range[1] : Math.max(0, body.length - +range[2]);
+        const b = range[1] && range[2] ? Math.min(+range[2], body.length - 1) : body.length - 1;
+        route.fulfill({ status: 206, body: body.subarray(a, b + 1), contentType: type, headers: { 'accept-ranges': 'bytes', 'content-range': `bytes ${a}-${b}/${body.length}` } });
+      }
       catch { route.fulfill({ status: 404, body: '404' }); }
     });
     page = await ctx.newPage();
@@ -186,6 +201,21 @@ rl.on('line', line => {
           return;
         }
         case 'candidates': return await candidates();
+        case 'seek': {
+          clearInterval(clock); clock = null; await ready();
+          await page.evaluate(async t => { window.__player?.pause(); window.__player?.seek(t); await window.__hfWaitForSeekCompletion?.(); }, m.t).catch(fail);
+          // the screencast may have dropped the last change: send the settled picture itself
+          await new Promise(r => setTimeout(r, 60));
+          const shot = await page.screenshot({ type: 'jpeg', quality: 70 }).catch(() => null);
+          if (shot) out({ ev: 'frame', w, h, data: shot.toString('base64') });
+          return await tell();
+        }
+        case 'play':
+          await player(() => window.__player?.play());
+          clearInterval(clock);
+          clock = setInterval(async () => { const s = await tell(); if (s && !s[1]) { clearInterval(clock); clock = null; } }, 100);
+          return;
+        case 'pause': clearInterval(clock); clock = null; await player(() => window.__player?.pause()); return await tell();
         case 'quit': await browser?.close(); process.exit(0);
       }
     } catch (e) { fail(e); }
