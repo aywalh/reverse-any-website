@@ -5,8 +5,9 @@
 //  - in-memory profile, one tab, closes when stdin closes
 //  - frames only when the page changes (CDP screencast), at most ~30 per second
 //
-// in:  {cmd:"open", dir, page, w, h} {cmd:"size", w, h} {cmd:"move", x, y} {cmd:"wheel", x, y, dy}
+// in:  {cmd:"open", dir, page, w, h} | {cmd:"open", url, w, h}   (a local server, e.g. HyperFrames Studio: the network is open then) {cmd:"size", w, h} {cmd:"move", x, y} {cmd:"wheel", x, y, dy}
 //      {cmd:"click", x, y} {cmd:"pick", x, y | sel} {cmd:"up"} {cmd:"down"} {cmd:"hover", sel}
+//      {cmd:"key", key} {cmd:"type", text} {cmd:"mdown", x, y} {cmd:"mup", x, y}   (typing and dragging, for an app like Studio)
 //      {cmd:"marks", sels:[...]} {cmd:"candidates"} {cmd:"quit"}
 //      {cmd:"seek", t, fast?} {cmd:"grab", t} -> {ev:"grab", t, data} {cmd:"play"} {cmd:"pause"}   a HyperFrames page: drives its window.__player
 // out: {ev:"ready"} {ev:"frame", w, h, data(base64 jpeg)} {ev:"hover", path, rect}
@@ -26,7 +27,7 @@ let clock = null;
 const ready = () => page.waitForFunction(() => window.__playerReady, null, { timeout: 8000 }).catch(() => {});
 const player = async fn => { await ready(); return page.evaluate(fn).catch(fail); };
 const tell = async () => { const s = await page.evaluate(() => window.__player ? [window.__player.getTime(), window.__player.isPlaying()] : null).catch(() => null); if (s) out({ ev: 'time', t: s[0], playing: s[1] }); return s; };
-let browser, ctx, page, cdp, dir = '', marks = [], lastFrame = 0, w = 1200, h = 800;
+let remote = false, browser, ctx, page, cdp, dir = '', marks = [], lastFrame = 0, w = 1200, h = 800;
 // after a grab the page stands somewhere else than the picture shown: no screencast frames until it is driven again
 let quiet = false;
 const sheets = new Map(); // styleSheetId -> { file, line }
@@ -55,14 +56,18 @@ async function frames() {
   await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: w, maxHeight: h, everyNthFrame: 1 });
 }
 
-async function open({ dir: d, page: p = 'index.html', w: W = 1200, h: H = 800 }) {
+async function open({ dir: d = '', page: p = 'index.html', url, w: W = 1200, h: H = 800 }) {
   dir = d; w = W; h = H;
+  // only a server on this PC; it may load what it needs from the web (Studio's compositions load GSAP)
+  remote = !!url && /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url);
+  if (url && !remote) return fail('only a local address');
   if (!browser) {
     browser = await chromium.launch({ args: ['--autoplay-policy=no-user-gesture-required', '--mute-audio'] });
     ctx = await browser.newContext({ viewport: { width: w, height: h }, serviceWorkers: 'block' });
     await ctx.addInitScript(PAGE_FNS);
     await ctx.route('**/*', async route => {
       const url = route.request().url();
+      if (remote) return route.continue();
       if (!url.startsWith(ORIGIN)) return route.abort('blockedbyclient');
       let rel = decodeURIComponent(url.slice(ORIGIN.length).split(/[?#]/)[0]);
       let f = join(dir, normalize(rel).replace(/^(\.\.[/\\])+/, ''));
@@ -93,7 +98,8 @@ async function open({ dir: d, page: p = 'index.html', w: W = 1200, h: H = 800 })
     await cdp.send('DOM.enable');
     await cdp.send('CSS.enable');
   }
-  await page.goto(ORIGIN + p, { waitUntil: 'load' }).catch(fail);
+  if (page.viewportSize()?.width !== w || page.viewportSize()?.height !== h) await page.setViewportSize({ width: w, height: h });
+  await page.goto(remote ? url : ORIGIN + p, { waitUntil: 'load' }).catch(fail);
   await frames();
   out({ ev: 'ready', page: p });
   await sendMarks();
@@ -187,6 +193,10 @@ rl.on('line', line => {
         }
         case 'wheel': await page.mouse.move(m.x, m.y); await page.mouse.wheel(0, m.dy); await new Promise(r => setTimeout(r, 150)); return await sendMarks();
         case 'click': await page.mouse.click(m.x, m.y); return;
+        case 'mdown': await page.mouse.move(m.x, m.y); await page.mouse.down(); return;
+        case 'mup': await page.mouse.move(m.x, m.y); await page.mouse.up(); return;
+        case 'key': await page.keyboard.press(m.key); return;
+        case 'type': await page.keyboard.type(m.text); return;
         case 'pick': return await pick(m.sel ? { sel: m.sel } : { x: m.x, y: m.y });
         case 'up': case 'down': return await pick({ dir: m.cmd });
         case 'hover': {
