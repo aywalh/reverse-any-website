@@ -1,63 +1,126 @@
 // Static server for the clone with the MIME types the WebGL/Rive runtime needs.
 // Usage: node tools/serve.mjs [root] [port] [--host 0.0.0.0]
 import { createServer } from 'node:http';
-import { createReadStream, statSync } from 'node:fs';
-import { join, extname, normalize } from 'node:path';
+import { open, realpath, stat } from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { fileURLToPath } from 'node:url';
 import { MIME } from './mime.mjs';
 
-// Loopback by default — a clone is somebody else's site rendered on your
-// machine, and it has no business being reachable from the local network.
-// Opening it up is a deliberate flag: --host 0.0.0.0
-const ARGS = process.argv.slice(2);
-const flag = name => {
-  const i = ARGS.indexOf(name);
-  if (i !== -1 && ARGS[i + 1]) return ARGS[i + 1];
-  const eq = ARGS.find(a => a.startsWith(name + '='));
-  return eq ? eq.slice(name.length + 1) : undefined;
+const inside = (base, path) => {
+  const rel = relative(base, path);
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 };
-const POS = ARGS.filter((a, i) => !a.startsWith('--') && ARGS[i - 1] !== '--host');
-const ROOT = POS[0] ?? 'clone';
-const PORT = Number(POS[1] ?? 4173);
-const HOST = flag('--host') ?? '127.0.0.1';
 
+const fail = (res, code) => {
+  if (res.headersSent) return res.destroy();
+  res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' });
+  res.end(String(code));
+};
 
-
-createServer((req, res) => {
+const serve = async (root, req, res, onMissing) => {
   let url;
   try { url = decodeURIComponent(req.url.split('?')[0]); }
-  catch { res.writeHead(400); return res.end('400 bad path'); }
-  let p = join(ROOT, normalize(url).replace(/^(\.\.[/\\])+/, ''));
-  try {
-    if (statSync(p).isDirectory()) p = join(p, 'index.html');
-  } catch {
-    // Astro-style clean routes: /foo -> /foo/index.html, else SPA fallback to root.
-    try { statSync(p + '/index.html'); p = p + '/index.html'; }
-    catch { res.writeHead(404, { 'content-type': 'text/plain' }); return res.end('404 ' + url); }
-  }
-  let size;
-  try { size = statSync(p).size; } catch { res.writeHead(404); return res.end('404'); }
+  catch { return fail(res, 400); }
+  if (!url.startsWith('/') || url.includes('\0')) return fail(res, 400);
 
-  const type = MIME[extname(p).toLowerCase()] || 'application/octet-stream';
-  const range = req.headers.range; // videos need 206 or Chrome stalls
-  const m = range && /^bytes=(\d*)-(\d*)$/.exec(range);
-  if (m && (m[1] || m[2])) {
-    // "bytes=-500" means the LAST 500 bytes, not bytes 0–500.
-    let start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
-    let end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
-    if (start > end || start >= size) {
-      res.writeHead(416, { 'content-range': `bytes */${size}` });
-      return res.end();
+  const candidate = resolve(root, '.' + url.replace(/\\/g, '/'));
+  if (!inside(root, candidate)) return fail(res, 403);
+
+  let file;
+  try {
+    let path = await realpath(candidate);
+    if (!inside(root, path)) return fail(res, 403);
+    let info = await stat(path);
+    if (info.isDirectory()) {
+      path = await realpath(join(path, 'index.html'));
+      if (!inside(root, path)) return fail(res, 403);
+      info = await stat(path);
     }
-    res.writeHead(206, {
-      'content-type': type, 'accept-ranges': 'bytes',
-      'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1,
-      'access-control-allow-origin': '*',
-    });
-    return createReadStream(p, { start, end }).pipe(res);
+    if (!info.isFile()) return fail(res, 404);
+
+    if (req.method !== 'HEAD') {
+      file = await open(path, 'r');
+      info = await file.stat();
+      if (!info.isFile()) return fail(res, 404);
+    }
+
+    const route = relative(root, candidate).split(sep).join('/');
+    const ext = extname(path).toLowerCase();
+    const type = MIME[ext] || (!ext && route.startsWith('api/') ? 'application/json' : 'application/octet-stream');
+    const { size } = info;
+    const headers = {
+      'content-type': type, 'content-length': size, 'accept-ranges': 'bytes',
+      'access-control-allow-origin': '*', 'cache-control': 'no-cache',
+    };
+
+    const m = req.method === 'GET' && req.headers.range && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+    if (m && (m[1] || m[2])) {
+      // A suffix range specifies a length, not an end offset.
+      const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+      const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+      if (start > end || start >= size) {
+        res.writeHead(416, { 'content-range': 'bytes */' + size, 'accept-ranges': 'bytes' });
+        return res.end();
+      }
+      headers['content-length'] = end - start + 1;
+      headers['content-range'] = 'bytes ' + start + '-' + end + '/' + size;
+      res.writeHead(206, headers);
+      await pipeline(file.createReadStream({ start, end }), res);
+      return;
+    }
+
+    res.writeHead(200, headers);
+    if (req.method === 'HEAD' || size === 0) return res.end();
+    await pipeline(file.createReadStream({ start: 0, end: size - 1 }), res);
+  } catch (error) {
+    const notFound = ['ENOENT', 'ENOTDIR', 'EISDIR'].includes(error.code);
+    if (notFound && onMissing && req.method === 'GET' && !res.headersSent) {
+      await onMissing(req.url).catch(() => {});
+      return serve(root, req, res);
+    }
+    fail(res, notFound ? 404 : ['EACCES', 'EPERM'].includes(error.code) ? 403 : 500);
+  } finally {
+    await file?.close().catch(() => {});
   }
-  res.writeHead(200, {
-    'content-type': type, 'content-length': size, 'accept-ranges': 'bytes',
-    'access-control-allow-origin': '*', 'cache-control': 'no-cache',
+};
+
+// Keep clone content on loopback unless the operator deliberately opts in.
+// onMissing(url) gets one chance to put a missing file on disk before the 404.
+export async function startServer({ root = 'clone', port = 4173, host = '127.0.0.1', onMissing } = {}) {
+  const base = await realpath(root);
+  if (!(await stat(base)).isDirectory()) throw new Error('Static server root must be a directory');
+  const server = createServer((req, res) => { void serve(base, req, res, onMissing).catch(() => fail(res, 500)); });
+  return new Promise((done, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      done(server);
+    });
   });
-  createReadStream(p).pipe(res);
-}).listen(PORT, HOST, () => console.log(`serving ${ROOT} → http://localhost:${PORT}`));
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  const hostIndex = args.indexOf('--host');
+  const host = hostIndex !== -1 ? args[hostIndex + 1] : args.find(x => x.startsWith('--host='))?.slice(7);
+  if (hostIndex !== -1 && (!host || host.startsWith('--'))) throw new Error('--host requires a value');
+  const pos = args.filter((arg, i) => !arg.startsWith('--') && (hostIndex === -1 || i !== hostIndex + 1));
+  const root = pos[0] ?? 'clone';
+  return startServer({ root, port: Number(pos[1] ?? 4173), host }).then(server => {
+    const { address, family, port } = server.address();
+    console.log('serving ' + root + ' → http://' + (family === 'IPv6' ? '[' + address + ']' : address) + ':' + port);
+  });
+}
+
+const invoked = () => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); }
+  catch { return false; }
+};
+if (invoked()) {
+  await Promise.resolve().then(main).catch(error => {
+    console.error('serve: ' + error.message);
+    process.exitCode = 1;
+  });
+}

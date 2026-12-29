@@ -6,20 +6,43 @@
 // renders the same frame on both sides, so screenshots become comparable at all —
 // without it, source and clone are photographed at different moments of the same
 // animation and differ for a reason that has nothing to do with fidelity.
-import { chromium } from 'playwright';
+// Browser loading is deferred until after validating CLI arguments.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit } from './_emit.mjs';
+import { emit, VERBOSE } from './_emit.mjs';
 
 const URL_ = process.argv[2];
 const OUT = process.argv[3];
 const SHOTS = process.argv.includes('--shots');
 const FREEZE_ARG = process.argv.find(a => a === '--freeze' || a.startsWith('--freeze='));
 const FREEZE = FREEZE_ARG ? Number(FREEZE_ARG.split('=')[1] ?? 3000) : 0;
-if (FREEZE_ARG && !(FREEZE > 0)) { console.error('--freeze needs a positive number of ms'); process.exit(2); }
-// A fixed epoch, so Date.now() matches across runs too.
-const EPOCH = new Date('2026-01-01T00:00:00Z');
-mkdirSync(OUT, { recursive: true });
+const LOCAL_ONLY = process.argv.includes('--local-only');
+const inputError = message => {
+  console.error(message);
+  emit({ ev: 'done', cmd: 'verify', ok: false, err: message, exit: 2 });
+  process.exitCode = 2;
+};
+if (!URL_ || !OUT || OUT.startsWith('--')) {
+  inputError('usage: node tools/verify.mjs <url> <outDir> [--shots] [--freeze[=ms]] [--local-only]');
+} else if (FREEZE_ARG && (!Number.isFinite(FREEZE) || FREEZE <= 0)) {
+  inputError('--freeze needs a finite positive number of ms');
+}
+let localOrigin;
+if (LOCAL_ONLY && !process.exitCode) {
+  try {
+    const u = new URL(URL_);
+    if (u.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(u.hostname) || u.username || u.password)
+      throw new Error('not a literal loopback HTTP URL');
+    localOrigin = u.origin;
+  } catch {
+    inputError('--local-only requires an HTTP URL on 127.0.0.1 or [::1]');
+  }
+}
+const sameLocalOrigin = url => {
+  try { return new URL(url).origin === localOrigin; } catch { return false; }
+};
+const mayRead = r => ['GET', 'HEAD'].includes(r.method()) && sameLocalOrigin(r.url());
+const repairTypes = new Set(['image', 'font', 'stylesheet', 'script', 'media', 'manifest']);
 
 const state = () => ({
   title: document.title,
@@ -40,9 +63,15 @@ const state = () => ({
       const t = document.createElement('canvas'); t.width = 40; t.height = 40;
       t.getContext('2d').drawImage(c, 0, 0, 40, 40);
       const d = t.getContext('2d').getImageData(0, 0, 40, 40).data;
-      let min = 255, max = 0;
-      for (let i = 0; i < d.length; i += 4) { const v = d[i]; if (v < min) min = v; if (v > max) max = v; }
-      return max - min; // 0 = flat/blank
+      const lo = [255, 255, 255, 255], hi = [0, 0, 0, 0];
+      for (let i = 0; i < d.length; i += 4) {
+        for (let ch = 0; ch < 4; ch++) {
+          const v = d[i + ch];
+          if (v < lo[ch]) lo[ch] = v;
+          if (v > hi[ch]) hi[ch] = v;
+        }
+      }
+      return Math.max(...hi.map((v, ch) => v - lo[ch])); // 0 = flat, not proof of blank
     } catch { return -1; }
   }),
   // Did the page build anything at all? An app that never boots reports zero
@@ -57,13 +86,47 @@ const state = () => ({
   fonts: [...(document.fonts || [])].filter(f => f.status === 'loaded').map(f => f.family),
 });
 
+let browser;
 const run = async () => {
   emit({ ev: 'phase', name: 'verify', status: 'start', url: URL_ });
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const page = await ctx.newPage();
-
+  mkdirSync(OUT, { recursive: true });
+  const { openBrowser, freezeClock } = await import('./_browser.mjs');
+  const args = [];
+  // Extra flags mean a browser of its own, never the shared one.
+  if (LOCAL_ONLY) args.push('--disable-background-networking', '--dns-prefetch-disable',
+    '--no-pings', '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+  browser = await openBrowser(args);
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 },
+    ...(LOCAL_ONLY ? { offline: true, serviceWorkers: 'block' } : {}) });
   const errors = [], warnings = [], failed = [], notFound = [], blocked = [];
+  const repairCandidates = new Map(), policyBlocked = [];
+  if (LOCAL_ONLY) {
+    // The browsing context is offline; only this broker supplies requested local
+    // resources. A redirect must never escape the broker into a browser follow.
+    // This constrains observed page traffic, not the operating system as a whole.
+    await ctx.routeWebSocket('**/*', ws => ws.close({ code: 1008, reason: 'Local-only verification' }));
+    await ctx.route('**/*', async route => {
+      const request = route.request();
+      let response;
+      try {
+        if (!mayRead(request)) {
+          policyBlocked.push({ url: request.url(), reason: 'origin-or-method' });
+          return await route.abort('blockedbyclient');
+        }
+        response = await route.fetch({ maxRedirects: 0, maxRetries: 0, timeout: 15000 });
+        if (response.status() >= 300 && response.status() < 400) {
+          policyBlocked.push({ url: request.url(), reason: 'redirect' });
+          return await route.abort('blockedbyclient');
+        }
+        await route.fulfill({ response });
+      } catch {
+        await route.abort('failed').catch(() => {});
+      } finally {
+        await response?.dispose().catch(() => {});
+      }
+    });
+  }
+  const page = await ctx.newPage();
   page.on('console', m => {
     const t = m.text().slice(0, 400);
     // The guard reports every off-origin request it stopped. Without capturing it
@@ -75,55 +138,63 @@ const run = async () => {
   });
   page.on('pageerror', e => errors.push('PAGEERROR: ' + String(e).slice(0, 400)));
   page.on('requestfailed', r => failed.push({ url: r.url(), err: r.failure()?.errorText }));
-  page.on('response', r => { if (r.status() >= 400) notFound.push({ url: r.url(), status: r.status() }); });
+  page.on('response', r => {
+    if (r.status() < 400) return;
+    const finding = { url: r.url(), status: r.status() };
+    notFound.push(finding);
+    const req = r.request();
+    if (LOCAL_ONLY && finding.status === 404 && mayRead(req) && !req.isNavigationRequest() &&
+        repairTypes.has(req.resourceType())) repairCandidates.set(finding.url, finding);
+  });
+  const screenshot = async (mark, pct) => {
+    const path = join(OUT, pct === undefined ? `${mark}.png` : `scroll-${pct}.png`);
+    try {
+      await page.screenshot({ path, timeout: 90000 });
+      emit({ ev: 'shot', mark, ...(pct !== undefined ? { pct } : {}), path });
+    } catch (e) {
+      errors.push(`shot: ${mark}: ${e.message}`);
+    }
+  };
 
-  // install() alone leaves the clock running in real time — pauseAt stops it, so
-  // the only time that passes is the time we hand out with runFor().
-  if (FREEZE) { await page.clock.install({ time: EPOCH }); await page.clock.pauseAt(EPOCH); }
+  // The only time that passes under a frozen clock is the time handed out here,
+  // so every wait after a change has to hand out some or nothing repaints.
+  if (FREEZE) await freezeClock(page);
+  const settle = async (ms, virtual = 300) => {
+    await page.waitForTimeout(ms);
+    if (FREEZE) await page.clock.runFor(virtual);
+  };
 
   await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {});
-  await page.waitForTimeout(8000);
-  // Nothing has painted yet under a frozen clock — rAF only fires when we advance it.
-  if (FREEZE) await page.clock.runFor(FREEZE);
+  await settle(8000, FREEZE);
   const initial = await page.evaluate(state);
   emit({ ev: 'phase', name: 'verify', status: 'loaded', title: initial.title, scrollHeight: initial.scrollHeight, canvases: initial.canvases.length });
-  if (SHOTS) {
-    await page.screenshot({ path: join(OUT, 'desktop-top.png'), timeout: 90000 }).catch(e => errors.push('shot: ' + e.message));
-    emit({ ev: 'shot', mark: 'desktop-top', path: join(OUT, 'desktop-top.png') });
-  }
+  if (SHOTS) await screenshot('desktop-top');
 
   // Walk the whole page so late preload phases fire and expose their own 404s.
-  const h = initial.scrollHeight;
   const marks = [];
   for (let i = 0; i <= 20; i++) {
-    const y = Math.round((h - 900) * (i / 20));
     await page.mouse.move(700 + (i * 13) % 300, 400 + (i * 7) % 200);
-    await page.evaluate(v => window.scrollTo(0, v), y);
-    await page.waitForTimeout(700);
-    if (FREEZE) await page.clock.runFor(300);   // same advance per mark on both sides
+    // The current height, not the one at load: a page that grows while scrolling
+    // would otherwise never be walked to its end.
+    await page.evaluate(f => window.scrollTo(0, Math.round((document.documentElement.scrollHeight - innerHeight) * f)), i / 20);
+    await settle(700);
     if (i % 5 === 0) {
       marks.push({ pct: i * 5, ...(await page.evaluate(state)) });
-      if (SHOTS) {
-        await page.screenshot({ path: join(OUT, `scroll-${i * 5}.png`), timeout: 90000 }).catch(() => {});
-        emit({ ev: 'shot', mark: String(i * 5), pct: i * 5, path: join(OUT, `scroll-${i * 5}.png`) });
-      }
+      if (SHOTS) await screenshot(String(i * 5), i * 5);
     }
   }
-  await page.waitForTimeout(3000);
+  await settle(3000);
   const afterScroll = await page.evaluate(state);
 
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.waitForTimeout(2000);
+  await settle(2000);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(4000);
-  if (SHOTS) {
-    await page.screenshot({ path: join(OUT, 'mobile-top.png'), timeout: 90000 }).catch(() => {});
-    emit({ ev: 'shot', mark: 'mobile-top', path: join(OUT, 'mobile-top.png') });
-  }
+  await settle(4000, 1000);
+  if (SHOTS) await screenshot('mobile-top');
   const mh = await page.evaluate(() => document.documentElement.scrollHeight);
-  for (let y = 0; y <= mh; y += 1200) { await page.evaluate(v => window.scrollTo(0, v), y); await page.waitForTimeout(500); }
-  await page.waitForTimeout(2000);
+  for (let y = 0; y <= mh; y += 1200) { await page.evaluate(v => window.scrollTo(0, v), y); await settle(500); }
+  await settle(2000);
   const mobile = await page.evaluate(state);
 
   const report = {
@@ -132,24 +203,26 @@ const run = async () => {
     counts: { errors: errors.length, warnings: warnings.length, failed: failed.length, http4xx5xx: notFound.length, blocked: blocked.length },
     blocked: [...new Set(blocked)],
     errors: [...new Set(errors)], failed, notFound: [...new Map(notFound.map(n => [n.url, n])).values()],
+    ...(LOCAL_ONLY ? { localOnly: true, policyBlocked, repairCandidates: [...repairCandidates.values()] } : {}),
   };
+  writeFileSync(join(OUT, 'missing.txt'), report.notFound.concat(failed.map(f => ({ url: f.url }))).map(n => n.url).join('\n'), 'utf8');
   writeFileSync(join(OUT, 'VERIFY.json'), JSON.stringify(report, null, 2), 'utf8');
   emit({ ev: 'done', cmd: 'verify', out: OUT, counts: report.counts,
          notFound: report.notFound.length, scrollHeight: initial.scrollHeight, exit: 0 });
-  writeFileSync(join(OUT, 'missing.txt'), report.notFound.concat(failed.map(f => ({ url: f.url }))).map(n => n.url).join('\n'), 'utf8');
-  console.log(`${URL_}
-  title=${initial.title} canvases=${initial.canvases.length} nonBlank=${JSON.stringify(afterScroll.canvasNonBlank)}
-  scrollHeight=${initial.scrollHeight} -> reached ${afterScroll.scrollY}
-  images ${afterScroll.imagesLoaded}/${afterScroll.imagesTotal} · fonts=${initial.fonts.length}
-  errors=${errors.length} failed=${failed.length} http>=400=${report.notFound.length}`);
-  if (report.notFound.length) console.log('  MISSING:', report.notFound.slice(0, 15).map(n => n.status + ' ' + n.url).join('\n           '));
-  if (errors.length) console.log('  ERR:', [...new Set(errors)].slice(0, 8).join('\n       '));
-  await browser.close();
+  console.log(`verify: scrollHeight ${initial.scrollHeight} · images ${afterScroll.imagesLoaded}/${afterScroll.imagesTotal} · canvases ${initial.canvases.length} ${JSON.stringify(afterScroll.canvasNonBlank)} · fonts ${initial.fonts.length} · errors ${errors.length} · failed ${failed.length} · http>=400 ${report.notFound.length}`);
+  const top = (list, label) => {
+    const n = VERBOSE ? 50 : 3;
+    for (const line of list.slice(0, n)) console.log('  ' + label + ' ' + (VERBOSE ? line : line.slice(0, 160)));
+    if (list.length > n) console.log(`  … ${list.length - n} more in ${join(OUT, 'VERIFY.json')}`);
+  };
+  top(report.notFound.map(n => n.status + ' ' + n.url), 'missing');
+  top(report.errors, 'error');
 };
-run().catch(e => {
-  // A dead URL or a timeout: say so, tell the UI the step ended, exit non-zero.
-  // process.exit also takes the Playwright browser down with it.
-  console.error('✗ ' + (e?.message ?? e));
-  emit({ ev: 'done', cmd: 'verify', ok: false, err: String(e?.message ?? e).slice(0, 300), exit: 1 });
-  process.exit(1);
+if (!process.exitCode) await run().catch(e => {
+  const message = String(e?.message ?? e).split('\n')[0];
+  console.error('✗ verify: ' + message);
+  emit({ ev: 'done', cmd: 'verify', ok: false, err: message.slice(0, 300), exit: 1 });
+  process.exitCode = 1;
+}).finally(async () => {
+  await browser?.close().catch(() => {});
 });

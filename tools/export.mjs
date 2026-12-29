@@ -44,20 +44,34 @@ const previewPage = join(DIR, previewDir, 'index.html');
 // documentable that way, which is exactly the point of "reference only".
 const recordSource = !useRebuilt && m.isolatability === 'reference-only';
 
-const done = {};
+const done = {}, errors = {};
+const fail = (kind, why) => {
+  errors[kind] = String(why?.message ?? why).slice(0, 240);
+  console.error(`  ${kind} failed: ${errors[kind]}`);
+};
+// A failed requested rerender is not evidence that the previous file is current.
+const staleFiles = new Set();
+if (WANT.has('video')) {
+  if (m.previews?.video) staleFiles.add(m.previews.video);
+  m.previews = { ...m.previews, video: null, videoShows: null };
+}
+if (WANT.has('single')) {
+  if (m.code?.single) staleFiles.add(m.code.single);
+  m.code = { ...m.code, single: null, singleShows: null };
+}
 
 // ── Video ───────────────────────────────────────────────────────────────────
 // Playwright records by itself; an extra tool would be a dependency for
 // something already in the house.
 if (WANT.has('video') && (recordSource || existsSync(previewPage))) {
-  const { chromium } = await import('playwright');
   const tmp = join(tmpdir(), 'parity-video-' + Date.now());
-  const browser = await chromium.launch(recordSource
-    ? { args: ['--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }
-    : {});
-  let ctx;
+  let browser, ctx;
   const trigger = (m.triggers || ['load'])[0];
   try {
+    const { chromium } = await import('playwright');
+    browser = await chromium.launch(recordSource
+      ? { args: ['--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }
+      : {});
     const size = recordSource ? { width: 1280, height: 720 } : { width: 900, height: 600 };
     ctx = await browser.newContext({ viewport: size, recordVideo: { dir: tmp, size } });
     const page = await ctx.newPage();
@@ -126,12 +140,12 @@ if (WANT.has('video') && (recordSource || existsSync(previewPage))) {
       done.video = 'preview.webm';
       m.previews = { ...m.previews, video: 'preview.webm', videoShows: recordSource ? 'original' : previewDir };
       emit({ ev: 'shot', cmd: 'export', mark: 'preview-video', path: join(DIR, 'preview.webm') });
-    }
+    } else fail('video', 'recorder produced no file');
   } catch (e) {
-    console.error('  Video failed: ' + String(e).slice(0, 140));
+    fail('video', e);
   } finally {
     await ctx?.close().catch(() => {});
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
     rmSync(tmp, { recursive: true, force: true });
   }
 }
@@ -147,8 +161,8 @@ if (WANT.has('single') && existsSync(previewPage)) {
     return open + '\n' + readFileSync(p, 'utf8') + '\n' + close;
   };
   html = html
-    .replace(/<link rel="stylesheet" href="style\.css">/, inline('style.css', '<style>', '</style>'))
-    .replace(/<script src="script\.js"><\/script>/, inline('script.js', '<script>', '<\/script>'));
+    .replace(/<link rel="stylesheet" href="style\.css">/, () => inline('style.css', '<style>', '</style>'))
+    .replace(/<script src="script\.js"><\/script>/, () => inline('script.js', '<script>', '</script>'));
 
   const banner = `<!--
   ${m.title} — measured by parity from ${m.source}.
@@ -181,7 +195,9 @@ if (WANT.has('zip')) {
   };
   // metadata.json is written last, so put the current state in here already
   // rather than the state from before the video.
-  const files = walk(DIR).filter(f => f.name !== 'metadata.json');
+  const produced = new Set(Object.values(done));
+  const files = walk(DIR).filter(f => f.name !== 'metadata.json'
+    && (!staleFiles.has(f.name) || produced.has(f.name)));
   files.unshift({ name: 'metadata.json', data: JSON.stringify(m, null, 2) });
   files.push({ name: 'LIESMICH.txt', data:
 `${m.title}
@@ -215,8 +231,11 @@ Check licences before any reuse.
 
 writeFileSync(metaPath, JSON.stringify(m, null, 2), 'utf8');
 
-emit({ ev: 'done', cmd: 'export', out: DIR, ...done, shows: previewDir, exit: 0 });
-console.log(`✓ ${DIR}`);
+for (const kind of WANT) if (!done[kind] && !errors[kind]) fail(kind, `preview missing: ${previewPage}`);
+const exit = Object.keys(errors).length ? 1 : 0;
+emit({ ev: 'done', cmd: 'export', out: DIR, ...done, shows: previewDir, ok: exit === 0, errors, exit });
+process.exitCode = exit;
+console.log(`${exit ? 'Incomplete export:' : 'Exported:'} ${DIR}`);
 for (const [k, v] of Object.entries(done)) console.log(`  ${k.padEnd(7)} ${v}`);
 if (!Object.keys(done).length) console.log('  nothing produced — is the preview missing?');
 else if (recordSource) console.log('  Note: video of the ORIGINAL PAGE — the isolated version would be an empty canvas.');

@@ -16,7 +16,6 @@
 // durations, delays and easing curves straight from the engine. Whatever slips
 // past it — GSAP, rAF-driven JS — is captured by sampling the computed styles
 // per frame. Together they cover what can be done without guessing.
-import { chromium } from 'playwright';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -29,11 +28,17 @@ const URL_ = argv[0];
 const SEL = flag('selector');
 const TRIGGER = flag('trigger', 'auto');
 const SCOPE = flag('scope', 'element');
-const REPEAT = Math.max(1, Number(flag('repeat', 3)));
+const repeatPos = argv.indexOf('--repeat');
+const REPEAT = repeatPos === -1 ? 3 : Number(argv[repeatPos + 1]);
 const TITLE = flag('title');
 
 if (!URL_ || !SEL || URL_.startsWith('--')) {
-  console.error('usage: node tools/extract.mjs <url> --selector <css> [--trigger auto] [--scope element] [--out dir]');
+  console.error('usage: node tools/extract.mjs <url> --selector <css> [--trigger auto] [--scope element] [--repeat 1..50] [--out dir]');
+  process.exit(2);
+}
+
+if (!Number.isSafeInteger(REPEAT) || REPEAT < 1 || REPEAT > 50) {
+  console.error('--repeat must be an integer from 1 to 50');
   process.exit(2);
 }
 
@@ -312,6 +317,7 @@ const INSPECT = ({ sel, scope, watch }) => {
   }
 
   const rect = el.getBoundingClientRect();
+  const sourceMarkup = el.outerHTML;
   return {
     found: true,
     candidateProps: [...props],
@@ -326,7 +332,7 @@ const INSPECT = ({ sel, scope, watch }) => {
     rect: { x: Math.round(rect.x), y: Math.round(rect.y + window.scrollY), w: Math.round(rect.width), h: Math.round(rect.height) },
     inViewport: rect.top < innerHeight && rect.bottom > 0,
     childCount: el.querySelectorAll('*').length,
-    outerHTML: el.outerHTML.length > 60000 ? el.outerHTML.slice(0, 60000) + '\n<!-- parity: truncated -->' : el.outerHTML,
+    outerHTML: sourceMarkup.length > 60000 ? sourceMarkup.slice(0, 60000) + '\n<!-- parity: truncated -->' : sourceMarkup,
     ancestors, computed, declared,
     css: {
       rules, keyframes: Object.fromEntries([...usedKf].filter(k => keyframes[k]).map(k => [k, keyframes[k]])),
@@ -602,6 +608,7 @@ mkdirSync(join(OUT, 'vanilla'), { recursive: true });
 emit({ ev: 'phase', name: 'extract', status: 'start', url: URL_, selector: SEL });
 console.log(`→ ${URL_}\n  Target: ${SEL}`);
 
+const { chromium } = await import('playwright');
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 
 const openPage = async (opts = {}) => {
@@ -735,18 +742,36 @@ step('animation', 'Animation detected', {
 if (RELOAD_TRIGGERS.has(trigger)) await freshPage();
 else await resetTrigger(page, SEL, trigger);
 const previews = {};
-const shotOf = async (file, before) => {
+let originalBeforeReason = null;
+const shotOf = async (file, before, capture = options => page.locator(SEL).first().screenshot(options)) => {
   try {
     if (before) await before();
-    await page.locator(SEL).first().screenshot({ path: join(OUT, file), timeout: 8000 });
+    await capture({ path: join(OUT, file), timeout: 8000 });
     emit({ ev: 'shot', cmd: 'extract', mark: file.replace('.png', ''), path: join(OUT, file) });
     return file;
   } catch { return null; }
 };
-previews.original = await shotOf('preview-original.png', async () => {
-  await page.locator(SEL).first().scrollIntoViewIfNeeded().catch(() => {});
-  await page.waitForTimeout(300);
-});
+if (trigger === 'scroll') {
+  // Locator screenshots scroll the target into view. A viewport screenshot does not.
+  const clip = await page.evaluate(sel => {
+    const box = document.querySelector(sel)?.getBoundingClientRect();
+    if (!box || !box.width || !box.height || box.left < 0 || box.top < 0
+      || box.right > innerWidth || box.bottom > innerHeight) return null;
+    const x = Math.floor(box.left), y = Math.floor(box.top);
+    return { x, y, width: Math.ceil(box.right) - x, height: Math.ceil(box.bottom) - y };
+  }, SEL);
+  if (clip && !data.observers.intersection.length) {
+    previews.original = await shotOf('preview-original.png', null, options => page.screenshot({ ...options, clip }));
+  } else {
+    originalBeforeReason = clip ? 'IntersectionObserver may already have run on load' : 'target not fully visible before scrolling';
+    previews.originalBeforeViewport = await shotOf('preview-original-before-viewport.png', null, options => page.screenshot(options));
+  }
+} else {
+  previews.original = await shotOf('preview-original.png', async () => {
+    await page.locator(SEL).first().scrollIntoViewIfNeeded().catch(() => {});
+    await page.waitForTimeout(300);
+  });
+}
 previews.originalAfter = await shotOf('preview-original-after.png', async () => {
   await fireTrigger(page, SEL, trigger).catch(() => {});
   await page.waitForTimeout(Math.min(2000, (measured?.durationMedian ?? 600) + 400));
@@ -933,6 +958,8 @@ const metadata = {
   confidence: iso.confidence,
   previews: {
     original: previews.original ?? null,
+    originalBeforeViewport: previews.originalBeforeViewport ?? null,
+    originalBeforeReason,
     originalAfter: previews.originalAfter ?? null,
     isolated: previews.isolated ?? null,
     rebuilt: null,
@@ -1037,6 +1064,7 @@ ${iso.warnings.length ? '## Warnings\n\n' + iso.warnings.map(w => '- ' + w).join
 - \`metadata.json\` — the measurement, machine-readable
 - \`vanilla/index.html\` — isolated version with the **original CSS**, not rewritten
 - \`preview-original.png\` / \`preview-isolated.png\` — captures for comparison
+${originalBeforeReason ? `- Scroll before-state: ${originalBeforeReason}. ${previews.originalBeforeViewport ? 'The before-viewport screenshot was captured without scrolling; it is not a target crop.' : 'The before-viewport screenshot was unavailable.'}` : ''}
 
 > The isolated version contains the source page's original markup and original CSS.
 > It is an analysis result, not a component of yours — do not publish.

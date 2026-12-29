@@ -11,8 +11,12 @@
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
-import { join, dirname, resolve, basename, posix } from 'node:path';
+import { createWriteStream, existsSync, statSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { open, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { join, dirname, resolve, basename, extname, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { emit } from './_emit.mjs';
 import { GLOBALS } from './globals.mjs';
@@ -359,16 +363,58 @@ const codeAt = async (url, line, col, opts = {}) => {
   return { code: sn.code, ...(sn.minified ? { minified: true } : {}), source: `${fileOf(url)}:${start}:${start === line ? col : 1}`, file: fileOf(url), ...(original ? { original } : {}) };
 };
 
-const saved = new Map();
-const saveFile = async url => {
-  if (saved.has(url)) return saved.get(url);
-  let name = basename(new URL(url, BASE).pathname) || 'file';
-  while ([...saved.values()].includes('scan/files/' + name)) name = '_' + name;
+const saved = new Map(), savedNames = new Set(), nextSuffix = new Map();
+const saveFile = async input => {
+  const url = new URL(input, BASE);
+  url.hash = '';
+  if (saved.has(url.href)) return saved.get(url.href);
+  const base = basename(url.pathname) || 'file';
+  const key = base.toLowerCase();
+  const ext = extname(base);
+  const stem = ext ? base.slice(0, -ext.length) : base;
+  let name = base, suffix = nextSuffix.get(key) ?? 1;
+  while (savedNames.has(name.toLowerCase())) name = stem + '-' + ++suffix + ext;
+  nextSuffix.set(key, suffix);
+  savedNames.add(name.toLowerCase());
   const rel = 'scan/files/' + name;
-  const p = fetch(new URL(url, BASE)).then(r => r.ok ? r.arrayBuffer() : null).then(b => {
-    if (!b) return null; writeFileSync(join(SCAN_DIR, 'files', name), Buffer.from(b)); return { rel, bytes: b.byteLength, buf: Buffer.from(b) };
-  }).catch(() => null);
-  saved.set(url, p); return p;
+  const dest = join(SCAN_DIR, 'files', name);
+  const tmp = dest + '.' + randomUUID() + '.partial';
+  const p = (async () => {
+    try {
+      const signal = AbortSignal.timeout(45000);
+      const response = await fetch(url, { signal });
+      if (!response.ok) { await response.body?.cancel().catch(() => {}); return null; }
+      if (response.body) await pipeline(Readable.fromWeb(response.body), createWriteStream(tmp, { flags: 'wx' }), { signal });
+      else await writeFile(tmp, '', { flag: 'wx' });
+      const bytes = (await stat(tmp)).size;
+      const stats = DEEP && EXT.model3d.test(url.href) ? await glbFileStats(tmp, bytes) : undefined;
+      await rename(tmp, dest);
+      return { rel, bytes, stats };
+    } catch { return null; }
+    finally { await unlink(tmp).catch(() => {}); }
+  })();
+  saved.set(url.href, p);
+  return p;
+};
+
+const glbFileStats = async (path, bytes) => {
+  if (bytes < 20) return null;
+  const file = await open(path, 'r');
+  try {
+    const header = Buffer.alloc(20);
+    if ((await file.read(header, 0, 20, 0)).bytesRead !== 20 || header.readUInt32LE(0) !== 0x46546c67) return null;
+    const size = header.readUInt32LE(12);
+    if (!size || size > bytes - 20 || size > 64 * 1024 * 1024) return null;
+    const info = Buffer.alloc(20 + size);
+    header.copy(info);
+    for (let offset = 0; offset < size;) {
+      const { bytesRead } = await file.read(info, 20 + offset, size - offset, 20 + offset);
+      if (!bytesRead) return null;
+      offset += bytesRead;
+    }
+    return glbStats(info);
+  } catch { return null; }
+  finally { await file.close(); }
 };
 
 const glbStats = buf => {
@@ -527,15 +573,21 @@ const run = async () => {
   const follow = main.follow;
 
   // ── Detectors → items ──────────────────────────────────────────────────────
-  const items = [];
+  const items = [], itemByKey = new Map();
   const add = it => {
     const key = [it.kind, it.name, it.source ?? it.file ?? ''].join('|');
-    const prev = items.find(x => x._key === key);
+    const prev = itemByKey.get(key);
     if (prev) { prev.count++; if (it.selector && !prev.selectors.includes(it.selector)) prev.selectors.push(it.selector); return prev; }
     it._key = key; it.count = 1; it.selectors = it.selector ? [it.selector] : [];
-    items.push(it); return it;
+    items.push(it); itemByKey.set(key, it); return it;
   };
-  const clickHandler = (sel, pg) => listeners.find(l => l.el === sel && (!pg || l.page === pg) && /click|pointerdown|mousedown/.test(l.type));
+  const firstClick = new Map(), firstClickOnPage = new Map();
+  for (const l of listeners) if (/click|pointerdown|mousedown/.test(l.type)) {
+    if (!firstClick.has(l.el)) firstClick.set(l.el, l);
+    const key = JSON.stringify([l.el, l.page]);
+    if (!firstClickOnPage.has(key)) firstClickOnPage.set(key, l);
+  }
+  const clickHandler = (sel, pg) => pg ? firstClickOnPage.get(JSON.stringify([sel, pg])) : firstClick.get(sel);
 
   // Animations: GSAP calls (hook), ScrollTrigger list (runtime), @keyframes (css)
   for (const e of S.events.filter(e => e.type.startsWith('gsap.'))) {
@@ -568,9 +620,13 @@ const run = async () => {
       evidence: ['css:rule'], certainty: 'exact', file: fileOf(hr.href),
       ...(idx > -1 ? { source: `${fileOf(hr.href)}:${lineOf(text, idx)}:1`, code: snippetAt(text, lineOf(text, idx)).code } : { code: hr.css }) });
   }
-  const regs = S.events.filter(e => e.type === 'listen');
+  const regs = new Map();
+  for (const e of S.events) if (e.type === 'listen') {
+    const key = JSON.stringify([e.evt, e.target, e.trigger.page]);
+    if (!regs.has(key)) regs.set(key, e);
+  }
   for (const l of listeners) {
-    const reg = regs.find(r => r.evt === l.type && r.target === l.el && r.trigger.page === l.page);
+    const reg = regs.get(JSON.stringify([l.type, l.el, l.page]));
     const rf = site(reg?.stack);
     if (isLib(l.url) && (!reg || isLib(reg.stack[0]?.url ?? ''))) continue; // a library's own plumbing (ScrollTrigger's wheel/touch handlers)
     const base = { evidence: ['cdp:DOMDebugger.getEventListeners', ...(reg ? ['hook:addEventListener'] : [])], certainty: 'exact',
@@ -609,17 +665,18 @@ const run = async () => {
       it.evidence.push('recorded:webaudio-output');
     }
   }
-  const fetchSite = url => { const e = S.events.find(e => /^net\./.test(e.type) && e.url === url); return site(e?.stack); };
+  const firstNetworkEvent = new Map();
+  for (const e of S.events) if (/^net\./.test(e.type) && !firstNetworkEvent.has(e.url)) firstNetworkEvent.set(e.url, e);
   for (const [url, r] of responses) {
     if (r.status >= 400) continue;
     const kind = Object.keys(EXT).find(k => EXT[k].test(url)); if (!kind || kind === 'font') continue;
     if (kind === 'sound' && items.some(i => i.kind === 'sound' && i.file === fileOf(url))) continue;
-    const f = fetchSite(url), sv = await saveFile(url);
+    const event = firstNetworkEvent.get(url), f = site(event?.stack), sv = await saveFile(url);
     add({ kind: kind === 'lottie' || kind === 'rive' ? 'animation' : kind, name: basename(new URL(url).pathname), file: fileOf(url),
       ...(sv ? { saved: sv.rel, bytes: sv.bytes } : {}),
-      ...(kind === 'model3d' && DEEP && sv ? { stats: glbStats(sv.buf) } : {}),
+      ...(kind === 'model3d' && DEEP && sv ? { stats: sv.stats ?? null } : {}),
       ...(kind === 'model3d' && D.canvases[0] ? { selector: D.canvases[0].sel } : {}),
-      evidence: ['network:' + fileOf(url), ...(f ? ['hook:' + (S.events.find(e => e.url === url).type === 'net.xhr' ? 'XMLHttpRequest' : 'fetch')] : [])],
+      evidence: ['network:' + fileOf(url), ...(f ? ['hook:' + (event.type === 'net.xhr' ? 'XMLHttpRequest' : 'fetch')] : [])],
       certainty: 'exact', ...(f ? { ...(await codeAt(f.url, f.line, f.col)), file: fileOf(url) } : {}) });
   }
 

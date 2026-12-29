@@ -46,7 +46,15 @@ const other = assets.filter(a => !models.includes(a) && !sounds.includes(a));
 for (const mo of models) {
   try {
     const b = readFileSync(join(assetDir, mo.f));
-    const j = JSON.parse(b.slice(20, 20 + b.readUInt32LE(12)).toString('utf8'));
+    let json;
+    if (mo.ext === 'gltf') json = b.toString('utf8').replace(/^\uFEFF/, '');
+    else {
+      const size = b.length >= 20 ? b.readUInt32LE(12) : 0;
+      if (!size || b.subarray(0, 4).toString('ascii') !== 'glTF'
+        || b.readUInt32LE(16) !== 0x4e4f534a || size > b.length - 20) throw new Error('invalid GLB JSON chunk');
+      json = b.subarray(20, 20 + size).toString('utf8');
+    }
+    const j = JSON.parse(json);
     mo.ext_used = j.extensionsUsed || [];
     mo.meshes = (j.meshes || []).length;
     mo.draco = mo.ext_used.some(e => /draco/i.test(e));
@@ -66,7 +74,7 @@ const [isoText, isoCls] = ISO[m.isolatability] || [m.isolatability, ''];
 // The honest balance. It sits at the top, not in the small print.
 const gotIt = [], missing = [];
 if (has(m.previews?.video)) gotIt.push('recording in motion' + (m.previews.videoShows === 'original' ? ' (of the original page)' : ''));
-if (has(m.previews?.original)) gotIt.push('captures of the original');
+if ([m.previews?.original, m.previews?.originalBeforeViewport, m.previews?.originalAfter].some(has)) gotIt.push('captures of the original');
 if (models.length) gotIt.push(models.length + ' 3D model' + (models.length > 1 ? 's' : ''));
 if (sounds.length) gotIt.push(sounds.length + ' sound file' + (sounds.length > 1 ? 's' : ''));
 gotIt.push('complete measurement as JSON');
@@ -217,10 +225,11 @@ ${has(m.previews?.video) ? `<section>
     : ''}
 </section>` : ''}
 
-${[m.previews?.original, m.previews?.originalAfter, m.previews?.isolated, m.previews?.rebuilt].some(has) ? `<section>
+${[m.previews?.original, m.previews?.originalBeforeViewport, m.previews?.originalAfter, m.previews?.isolated, m.previews?.rebuilt].some(has) ? `<section>
   <h2>Captures</h2>
   <div class="shots">
     ${[[m.previews?.original, 'Original, before the trigger'],
+       [m.previews?.originalBeforeViewport, 'Original viewport before the scroll (not a target crop)'],
        [m.previews?.originalAfter, 'Original, after the trigger'],
        [m.previews?.isolated, 'Isolated — original code, reduced to the target'],
        [m.previews?.rebuilt, 'Rebuild — written from the measurement']]
@@ -352,14 +361,21 @@ const draco = new DRACOLoader().setDecoderPath(CDN + 'draco/');
 const ktx2 = new KTX2Loader().setTranscoderPath(CDN + 'basis/').detectSupport(renderer);
 const loader = new GLTFLoader().setDRACOLoader(draco).setKTX2Loader(ktx2);
 
-let current = null;
+let current = null, latestLoad = 0;
+const disposeGeometry = root => {
+  const geometries = new Set();
+  root.traverse(o => { if (o.geometry) geometries.add(o.geometry); });
+  for (const g of geometries) g.dispose?.();
+};
 const load = async (src, btn) => {
+  const request = ++latestLoad;
   msg.style.display = 'grid';
   msg.textContent = 'loading ' + src.split('/').pop() + ' …';
   for (const b of document.querySelectorAll('.models button')) b.setAttribute('aria-pressed', String(b === btn));
   try {
     const gltf = await loader.loadAsync(src);
-    if (current) { scene.remove(current); current.traverse(o => { o.geometry?.dispose?.(); }); }
+    if (request !== latestLoad) { disposeGeometry(gltf.scene); return; }
+    if (current) { scene.remove(current); disposeGeometry(current); }
     current = gltf.scene;
 
     // Without resolved textures many materials are black. A neutral material
@@ -381,6 +397,7 @@ const load = async (src, btn) => {
     controls.update();
     msg.style.display = 'none';
   } catch (e) {
+    if (request !== latestLoad) return;
     msg.style.display = 'grid';
     msg.textContent = 'could not be loaded: ' + String(e).slice(0, 120);
   }
@@ -401,7 +418,7 @@ addEventListener('resize', () => {
 </html>`;
 
 writeFileSync(join(DIR, 'showcase.html'), page, 'utf8');
-emit({ ev: 'done', cmd: 'showcase', out: join(DIR, 'showcase.html'), models: models.length, sounds: sounds.length, exit: 0 });
+const result = { ev: 'done', cmd: 'showcase', out: join(DIR, 'showcase.html'), models: models.length, sounds: sounds.length };
 console.log(`✓ ${join(DIR, 'showcase.html')}`);
 console.log(`  ${models.length} models · ${sounds.length} sounds · ${other.length} other files`);
 
@@ -409,10 +426,41 @@ console.log(`  ${models.length} models · ${sounds.length} sounds · ${other.len
 // Import map and modules need http; on double-click the CORS rule blocks them.
 const si = argv.indexOf('--serve');
 if (si > -1) {
-  const port = Number(argv[si + 1]) || 4180;
-  console.log(`\n  http://localhost:${port}/showcase.html`);
-  spawn(process.execPath, [join(ROOT, 'tools/serve.mjs'), DIR, String(port)], { stdio: 'inherit' });
+  const port = argv[si + 1] === undefined ? 4180 : Number(argv[si + 1]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    console.error('--serve needs a valid port from 1 to 65535');
+    emit({ ...result, ok: false, exit: 2 });
+    process.exitCode = 2;
+  } else {
+    const child = spawn(process.execPath, [join(ROOT, 'tools/serve.mjs'), DIR, String(port)],
+      { stdio: ['ignore', 'pipe', 'inherit'] });
+    let ready = false, spawnError, pending = '';
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', data => {
+      const lines = (pending + data).split('\n');
+      pending = lines.pop();
+      for (const line of lines) {
+        // The server emits this line from its listen callback, not at spawn time.
+        if (!ready && line.startsWith('serving ')) {
+          ready = true;
+          const url = `http://127.0.0.1:${port}/showcase.html`;
+          emit({ ...result, url, ok: true, exit: 0 });
+          console.log(`  ${url}`);
+        }
+      }
+    });
+    child.once('error', error => { spawnError = error.message; });
+    child.once('close', code => {
+      if (!ready) {
+        const err = spawnError ?? `showcase server exited before listening (${code ?? 'signal'})`;
+        console.error(err);
+        emit({ ...result, ok: false, err, exit: code || 1 });
+      }
+      process.exitCode = ready ? (code ?? 1) : (code || 1);
+    });
+  }
 } else {
+  emit({ ...result, ok: true, exit: 0 });
   console.log(`\n  View:  node bin/parity.mjs serve ${DIR} 4180`);
   console.log(`         http://localhost:4180/showcase.html`);
 }

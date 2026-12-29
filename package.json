@@ -9,15 +9,16 @@
   "repository": { "type": "git", "url": "git+https://github.com/aywalh/reverse-any-website.git" },
   "bugs": "https://github.com/aywalh/reverse-any-website/issues",
   "bin": { "parity": "bin/parity.mjs" },
-  "files": ["bin", "tools", "ui", "skills", ".claude-plugin", "README.md", "PROMPT.md", "NOTICE.md", "LICENSE"],
+  "files": ["bin", "tools", "!tools/*.test.mjs", "ui", "skills", "brand/app.ico", "brand/app-192.png", "brand/app-512.png", "brand/favicon.svg", "evidence", "case-studies", ".claude-plugin", "README.md", "PROMPT.md", "NOTICE.md", "LICENSE"],
   "keywords": [
     "reverse-any-website", "website-clone", "clone-website", "copy-animation",
     "claude-code", "claude-skill", "ai-agent", "gsap", "web-scraping", "playwright", "webgl", "frontend",
     "reverse-engineering", "visual-regression", "verification", "three.js", "rive"
   ],
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=20" },
   "scripts": {
-    "test": "node --test tools/setup.test.mjs tests/extract.test.mjs tests/scan.test.mjs",
+    "test": "node --test --test-concurrency=8",
+    "clone": "node bin/parity.mjs clone",
     "capture": "node tools/capture.mjs",
     "fetch": "node tools/fetch-assets.mjs",
     "serve": "node tools/serve.mjs",
@@ -25,5 +26,5 @@
     "interact": "node tools/interact.mjs",
     "responsive": "node tools/responsive.mjs"
   },
-  "devDependencies": { "playwright": "^1.63.0" }
+  "dependencies": { "playwright": "^1.63.0" }
 }

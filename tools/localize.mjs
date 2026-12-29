@@ -1,26 +1,14 @@
-// Turn a downloaded site into a locally runnable clone:
-// fetch the pristine server HTML, strip tracking, and install a guard that
-// stops the clone from talking to the original's live services.
-//
+// Turn a downloaded site's HTML into a locally runnable clone.
+// The injected guard is best-effort application behavior, not network isolation.
 // Usage: node tools/localize.mjs <url> <outDir> [--keep-analytics] [--allow <host,host>]
-import { writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { writeFileSync, mkdirSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { emit } from './_emit.mjs';
-
-const args = process.argv.slice(2);
-const URL_ = args[0], OUT = args[1];
-if (!URL_ || !OUT) {
-  console.error('usage: node tools/localize.mjs <url> <outDir> [--keep-analytics] [--allow <host,host>]');
-  process.exit(1);
-}
-const KEEP_ANALYTICS = args.includes('--keep-analytics');
-const allowIdx = args.indexOf('--allow');
-const ALLOW = allowIdx > -1 ? (args[allowIdx + 1] || '').split(',').map(s => s.trim()).filter(Boolean) : [];
+import { fileURLToPath } from 'node:url';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36';
+const GUARD = 'parity-guard.js';
+const GUARD_TAG = '<script src="/' + GUARD + '"></script>';
 
-// Hosts whose only job is telemetry. Removing them changes nothing visually
-// and stops the clone reporting to the original's dashboards.
 const TRACKERS = [
   'cloudflareinsights.com', 'google-analytics.com', 'googletagmanager.com',
   'analytics.google.com', 'connect.facebook.net', 'static.hotjar.com',
@@ -29,76 +17,118 @@ const TRACKERS = [
   'posthog.com', 'sentry-cdn.com', 'newrelic.com', 'hs-scripts.com',
 ];
 
-mkdirSync(OUT, { recursive: true });
+// Only inspect the boundaries of a single real script, never the next one.
+const SCRIPT = /<!--[\s\S]*?(?:-->|$)|(<script(?=[\s/>])(?:[^>"']|"[^"]*"|'[^']*')*>)([\s\S]*?)<\/script\s*>/gi;
+const INJECT_BEFORE = /<!--[\s\S]*?(?:-->|$)|(<(?:script|base)(?=[\s/>])|<\/head\s*>)/gi;
 
-// ── 1. pristine server HTML ────────────────────────────────────────────────
-// page.content() would give the hydrated DOM, which makes the runtime start
-// from a state it was going to build itself.
-emit({ ev: 'phase', name: 'localize', status: 'start', url: URL_ });
-console.log('→ fetching server HTML');
-const res = await fetch(URL_, { headers: { 'user-agent': UA } });
-if (!res.ok) { console.error(`  HTTP ${res.status}`); process.exit(1); }
-let html = await res.text();
-const before = html.length;
-
-// ── 2. strip trackers ──────────────────────────────────────────────────────
-const stripped = [];
-if (!KEEP_ANALYTICS) {
-  for (const host of TRACKERS) {
-    const re = new RegExp(`<script[^>]*(?:src=["'][^"']*${host.replace(/\./g, '\\.')}[^"']*["'])[^>]*>\\s*</script>`, 'gi');
-    const hits = html.match(re);
-    if (hits) { stripped.push(`${host} (${hits.length})`); html = html.replace(re, `<!-- parity: ${host} removed -->`); }
+const scriptSrc = tag => {
+  const attrs = /([^\s=/"'><]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>=]+)))?/g;
+  for (const [, name, a, b, c] of tag.slice(7, -1).matchAll(attrs)) {
+    if (name.toLowerCase() === 'src') return a ?? b ?? c ?? '';
   }
-  // Inline GTM/GA snippets keyed by their measurement id
-  const inline = /<script(?![^>]*\ssrc=)[^>]*>[\s\S]{0,4000}?(?:googletagmanager|gtag\(|GoogleAnalytics|dataLayer\.push)[\s\S]*?<\/script>/gi;
-  const inlineHits = html.match(inline);
-  if (inlineHits) { stripped.push(`inline GTM/GA (${inlineHits.length})`); html = html.replace(inline, '<!-- parity: inline analytics removed -->'); }
+  return null;
+};
+
+const trackerHost = (src, base) => {
+  if (!src) return null;
+  try {
+    const { hostname } = new URL(src, base);
+    return TRACKERS.find(h => hostname === h || hostname.endsWith('.' + h)) ?? null;
+  } catch { return null; }
+};
+
+const analyticsOnly = body => {
+  if (!/\bgtag\b/.test(body)) return false;
+  // Strip only known, self-contained initialization statements. A block with
+  // application code left over is retained, even if it mentions analytics.
+  return !body
+    .replace(/\b(?:window\.)?dataLayer\s*=\s*(?:window\.)?dataLayer\s*\|\|\s*\[\s*\]\s*;?/g, '')
+    .replace(/\bfunction\s+gtag\s*\(\s*\)\s*\{\s*dataLayer\.push\s*\(\s*arguments\s*\)\s*;?\s*\}\s*;?/g, '')
+    .replace(/\bgtag\s*\(\s*(['"])js\1\s*,\s*new\s+Date\s*\(\s*\)\s*\)\s*;?/g, '')
+    .replace(/\bgtag\s*\(\s*(['"])config\1\s*,\s*(['"])[A-Z0-9-]+\2\s*\)\s*;?/gi, '')
+    .trim();
+};
+
+const escapeRegex = s => s.replace(/[.*+?^{}$()|[\]\\]/g, '\\$&');
+
+export function localizeHtml(html, { url, keepAnalytics = false } = {}) {
+  const target = new URL(url);
+  const removed = new Map();
+  if (!keepAnalytics) {
+    html = html.replace(SCRIPT, (whole, opening, body) => {
+      if (!opening) return whole;
+      const src = scriptSrc(opening);
+      const label = src === null ? (analyticsOnly(body) ? 'inline GTM/GA' : null) : trackerHost(src, target);
+      if (!label) return whole;
+      removed.set(label, (removed.get(label) ?? 0) + 1);
+      return '<!-- parity: ' + label + ' removed -->';
+    });
+  }
+
+  // Strip the effective upstream's absolute host without turning a home URL
+  // into an empty attribute, which resolves to the current nested page.
+  const bare = target.host.replace(/^www\./, '');
+  const prefixes = [...new Set([target.host, bare, 'www.' + bare])].flatMap(host =>
+    ['https://', 'http://', 'https:\\/\\/', 'http:\\/\\/', '//'].map(prefix => escapeRegex(prefix + host)));
+  const absolute = new RegExp('(?:' + prefixes.join('|') + ')(?=[/"\x27\x60)\\s\\\\?#<>]|$)', 'gi');
+  let rewritten = 0;
+  html = html.replace(absolute, (whole, at, text) => {
+    rewritten++;
+    const after = text[at + whole.length];
+    return after === '/' || after === '\\' ? '' : '/';
+  });
+
+  // A mere text mention must not suppress the guard; replace explicit local
+  // script references with one copy before any script or base URL declaration.
+  html = html.replace(SCRIPT, (whole, opening) =>
+    opening && scriptSrc(opening) === '/' + GUARD ? '' : whole);
+  let insert = html.match(/^\s*<!doctype\s[^>]*>/i)?.[0].length ?? 0;
+  for (const m of html.matchAll(INJECT_BEFORE)) {
+    if (m[1]) { insert = m.index; break; }
+  }
+  html = html.slice(0, insert) + GUARD_TAG + html.slice(insert);
+  return { html, rewritten, stripped: [...removed].map(([label, count]) => label + ' (' + count + ')') };
 }
 
-// ── 2b. point the clone at itself ──────────────────────────────────────────
-// A site that writes its own absolute URLs into the markup keeps loading from
-// the original server, however many assets were downloaded. The clone then
-// looks right and proves nothing — it *is* the original. Same-origin absolutes
-// become root-relative so the local server answers instead.
-//
-// Plain string replacement, not a regex: the prefixes are literals, and the
-// escaping needed to express them as a pattern is where this goes wrong.
-// A path boundary. String.fromCharCode(92) is a backslash — spelled this way
-// because the literal does not survive every editing layer intact.
-const BOUND = new Set(['/', '"', "'", '`', ')', ' ', String.fromCharCode(92)]);
-const target = new URL(URL_);
-const bare = target.host.replace(/^www\./, '');
-let rewritten = 0;
-for (const host of new Set([target.host, bare, 'www.' + bare])) {
-  for (const prefix of [`https://${host}`, `http://${host}`, `https:\\/\\/${host}`, `http:\\/\\/${host}`, `//${host}`]) {
-    let i = 0;
-    while ((i = html.indexOf(prefix, i)) !== -1) {
-      const after = html[i + prefix.length];
-      // Only a real path boundary — never chop "igloo.inc.evil.com" in half.
-      if (after === undefined || BOUND.has(after)) {
-        html = html.slice(0, i) + html.slice(i + prefix.length);
-        rewritten++;
-      } else i += prefix.length;
+// The page as it looks once its own scripts have run, for the picker in the UI,
+// which shows it with scripts switched off. Never the base of a clone.
+async function renderedPage(url) {
+  const { openBrowser } = await import('./_browser.mjs');
+  const browser = await openBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    for (let i = 0; i <= 10; i++) {
+      await page.evaluate(f => scrollTo(0, document.documentElement.scrollHeight * f), i / 10);
+      await page.waitForTimeout(150);
     }
+    await page.evaluate(() => scrollTo(0, 0));
+    await page.waitForTimeout(500);
+    const body = await page.content();
+    return { ...localizeHtml(body, { url: page.url() }), url: page.url(), inputBytes: Buffer.byteLength(body) };
+  } finally { await browser.close(); }
+}
+
+export async function fetchLocalizedPage(url, {
+  fetchPage = globalThis.fetch, signal, keepAnalytics = false,
+} = {}) {
+  const response = await fetchPage(url, { headers: { 'user-agent': UA }, signal });
+  if (!response.ok) {
+    const error = new Error('HTTP ' + response.status);
+    error.status = response.status;
+    throw error;
   }
-}
-if (rewritten) emit({ ev: 'note', kind: 'localize', name: 'self-contained', note: `${rewritten} absolute origin URLs redirected`, bad: false });
-
-// ── 3. install the guard before any page script ────────────────────────────
-const GUARD = 'parity-guard.js';
-if (!html.includes(GUARD)) {
-  const tag = `<script src="/${GUARD}"></script>`;
-  // Must run before the first script the page loads, or its overrides land too late.
-  if (/<script/i.test(html)) html = html.replace(/<script/i, `${tag}<script`);
-  else if (/<\/head>/i.test(html)) html = html.replace(/<\/head>/i, `${tag}</head>`);
-  else html = tag + html;
+  const body = await response.text();
+  const effectiveUrl = response.url || url;
+  return { ...localizeHtml(body, { url: effectiveUrl, keepAnalytics }), url: effectiveUrl, inputBytes: Buffer.byteLength(body) };
 }
 
-writeFileSync(join(OUT, 'index.html'), html, 'utf8');
-
-// ── 4. the guard itself ────────────────────────────────────────────────────
-const guard = `// parity guard — keeps this local clone from reaching the original's live services.
-// Generated by tools/localize.mjs. Edit freely; it is plain JS.
+const OLD_BANNER = '// parity guard - keeps this local clone from reaching the original\'s live services.';
+const BANNER = '// parity guard - best-effort hooks for local clone requests.';
+const GENERATED_LINE = '// Generated by tools/localize.mjs. Edit freely; it is plain JS.';
+const guardSource = ALLOW => `${BANNER}
+${GENERATED_LINE}
 (function () {
   var ORIGIN = location.origin;
   var ALLOW = ${JSON.stringify(ALLOW)};
@@ -197,13 +227,13 @@ const guard = `// parity guard — keeps this local clone from reaching the orig
   // A form posting off-origin would submit real data on someone's behalf.
   // A button's formaction overrides the form's action.
   document.addEventListener('submit', function (e) {
-    var a = (e.submitter && e.submitter.getAttribute('formaction')) || (e.target && e.target.getAttribute('action'));
+    var a = e.submitter && e.submitter.hasAttribute('formaction') ? e.submitter.formAction : (e.target && e.target.action);
     if (a && !allowed(a)) { e.preventDefault(); block('form submit', a); }
   }, true);
   // form.submit() fires no submit event, so it needs its own gate.
   var fs = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function () {
-    var a = this.getAttribute('action');
+    var a = this.action;
     if (a && !allowed(a)) { block('form submit', a); return; }
     return fs.apply(this, arguments);
   };
@@ -227,16 +257,51 @@ const guard = `// parity guard — keeps this local clone from reaching the orig
   });
 })();
 `;
-const guardPath = join(OUT, GUARD);
-if (existsSync(guardPath) && !readFileSync(guardPath, 'utf8').includes('parity guard')) {
-  console.log(`  ! ${GUARD} exists and was not written by parity — left untouched`);
-} else {
-  writeFileSync(guardPath, guard, 'utf8');
+
+export function ensureGuard(outDir, { allow = [] } = {}) {
+  const guardPath = join(outDir, GUARD);
+  const next = guardSource([...new Set(allow.map(h => h.trim().toLowerCase()).filter(Boolean))]);
+  mkdirSync(outDir, { recursive: true });
+  if (existsSync(guardPath)) {
+    const previous = readFileSync(guardPath, 'utf8');
+    const [firstRaw, second] = previous.split(/\r?\n/, 2);
+    const first = firstRaw?.replace(/[\u2013\u2014]/g, '-');
+    if (second !== GENERATED_LINE || (first !== BANNER && first !== OLD_BANNER)) {
+      throw new Error(GUARD + ' exists and was not written by parity; left untouched');
+    }
+    if (previous === next) return guardPath;
+  }
+  writeFileSync(guardPath, next, 'utf8');
+  return guardPath;
 }
 
-emit({ ev: 'done', cmd: 'localize', bytes: html.length, stripped, allow: ALLOW, exit: 0 });
-console.log(`✓ ${join(OUT, 'index.html')}  (${before} → ${html.length} bytes)`);
-if (rewritten) console.log(`  ${rewritten} absolute origin URLs redirected to the clone`);
-console.log(`  trackers removed: ${stripped.length ? stripped.join(', ') : 'none found'}`);
-console.log(`  guard: ${guardPath}${ALLOW.length ? `  · allowed: ${ALLOW.join(', ')}` : ''}`);
-console.log(`\n  Next step:  node tools/fetch-assets.mjs ${new URL(URL_).origin} ${OUT} ${join(OUT, 'index.html')}`);
+async function main() {
+  const { emit } = await import('./_emit.mjs');
+  const [url, out, ...args] = process.argv.slice(2);
+  if (!url || !out) throw new Error('usage: node tools/localize.mjs <url> <outDir> [--keep-analytics] [--allow <host,host>]');
+  const allowIndex = args.indexOf('--allow');
+  const allow = allowIndex === -1 ? [] : (args[allowIndex + 1] || '').split(',').map(h => h.trim()).filter(Boolean);
+  emit({ ev: 'phase', name: 'localize', status: 'start', url });
+  const result = args.includes('--still') ? await renderedPage(url)
+    : await fetchLocalizedPage(url, { keepAnalytics: args.includes('--keep-analytics') });
+  const guardPath = ensureGuard(out, { allow });
+  const page = join(out, 'index.html');
+  writeFileSync(page, result.html, 'utf8');
+  if (result.rewritten) emit({ ev: 'note', kind: 'localize', name: 'self-contained', note: result.rewritten + ' absolute origin URLs redirected', bad: false });
+  emit({ ev: 'done', cmd: 'localize', bytes: Buffer.byteLength(result.html), stripped: result.stripped, allow, exit: 0 });
+  console.log('✓ ' + page + '  (' + result.inputBytes + ' → ' + Buffer.byteLength(result.html) + ' bytes)');
+  console.log('  trackers removed: ' + (result.stripped.join(', ') || 'none found'));
+  console.log('  guard: ' + guardPath + (allow.length ? '  · allowed: ' + allow.join(', ') : ''));
+  console.log('next: parity fetch ' + new URL(result.url).origin + ' ' + out + ' ' + page);
+}
+
+const invoked = () => {
+  try { return realpathSync(process.argv[1]) === fileURLToPath(import.meta.url); }
+  catch { return false; }
+};
+if (invoked()) {
+  await main().catch(error => {
+    console.error('localize: ' + error.message);
+    process.exitCode = 1;
+  });
+}

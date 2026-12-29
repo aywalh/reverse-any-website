@@ -42,7 +42,10 @@ try {
   await new Promise(r => setTimeout(r, 800));
 
   // ── Hover transition ──────────────────────────────────────────────────────
-  await run('tools/extract.mjs', [url, '--selector', '#card', '--out', join(OUT, 'card'), '--repeat', '2']);
+  // Three separate browsers on three separate pages: nothing shared, so they
+  // run at the same time.
+  await Promise.all(['card', 'pulse', 'reveal'].map(id =>
+    run('tools/extract.mjs', [url, '--selector', '#' + id, '--out', join(OUT, id), '--repeat', '2'])));
   const card = meta('card');
   console.log('\n#card — hover transition');
   check('trigger detected automatically as hover', () => assert.equal(card.triggers[0], 'hover'));
@@ -67,7 +70,6 @@ try {
   });
 
   // ── Infinite keyframes ────────────────────────────────────────────────────
-  await run('tools/extract.mjs', [url, '--selector', '#pulse', '--out', join(OUT, 'pulse'), '--repeat', '2']);
   const pulse = meta('pulse');
   console.log('\n#pulse — infinite CSS keyframes');
   check('detected as loop', () => assert.equal(pulse.triggers[0], 'loop'));
@@ -84,7 +86,6 @@ try {
   });
 
   // ── Scroll reveal ─────────────────────────────────────────────────────────
-  await run('tools/extract.mjs', [url, '--selector', '#reveal', '--out', join(OUT, 'reveal'), '--repeat', '2']);
   const rev = meta('reveal');
   console.log('\n#reveal — scroll reveal via IntersectionObserver');
   check('detected as scroll', () => assert.equal(rev.triggers[0], 'scroll'));

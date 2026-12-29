@@ -73,8 +73,8 @@ const checkEnvironment = async () => {
   const rows = [];
 
   const major = Number(process.versions.node.split('.')[0]);
-  rows.push({ ok: major >= 18, label: 'Node', value: 'v' + process.versions.node,
-              hint: major >= 18 ? '' : 'parity needs Node 18 or newer' });
+  rows.push({ ok: major >= 20, label: 'Node', value: 'v' + process.versions.node,
+              hint: major >= 20 ? '' : 'parity needs Node 20 or newer' });
 
   let pw = null;
   try {

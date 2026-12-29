@@ -25,7 +25,8 @@ const probe = () => ({
   scrollHeight: document.documentElement.scrollHeight,
   canvases: [...document.querySelectorAll('canvas')].map(c => ({
     w: c.width, h: c.height, cls: c.className,
-    ctx: (() => { try { return c.getContext('webgl2') ? 'webgl2' : (c.getContext('webgl') ? 'webgl' : '2d/none'); } catch { return '?'; } })(),
+    // Asking for a context can create it and prevent the page choosing its own.
+    ctx: '?',
   })),
   videos: [...document.querySelectorAll('video')].map(v => ({ src: v.currentSrc || v.src, poster: v.poster })),
   iframes: [...document.querySelectorAll('iframe')].map(f => f.src),

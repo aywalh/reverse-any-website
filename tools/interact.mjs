@@ -16,12 +16,13 @@
 // `step` records name + returned value (or the error) into the report; `shot`
 // writes a screenshot. Site-specific steps run after the generic ones, so a
 // failing custom step never hides a generic regression.
-import { chromium } from 'playwright';
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { emit } from './_emit.mjs';
+import { emit, detail } from './_emit.mjs';
+import { openBrowser, failWith } from './_browser.mjs';
 import { pathToFileURL } from 'node:url';
 
+failWith('interact');
 const args = process.argv.slice(2);
 const URL_ = args[0];
 const OUT = args[1];
@@ -36,7 +37,7 @@ mkdirSync(OUT, { recursive: true });
 const results = [], errors = [], missing = [];
 
 const run = async () => {
-  const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+  const browser = await openBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e).slice(0, 300)));
@@ -49,10 +50,13 @@ const run = async () => {
 
   const step = async (name, fn) => {
     try {
-      const value = await fn();
+      // A custom step that never settles would hang the whole run.
+      let timer;
+      const value = await Promise.race([fn(), new Promise((_, no) => { timer = setTimeout(() => no(new Error('step took over 60 s')), 60000); })])
+        .finally(() => clearTimeout(timer));
       results.push({ name, ok: true, value });
       emit({ ev: 'step', name, ok: true, value });
-      console.log(`  ✓ ${name}: ${JSON.stringify(value)?.slice(0, 150)}`);
+      detail(`  ✓ ${name}: ${JSON.stringify(value)?.slice(0, 150)}`);
       return value;
     } catch (e) {
       results.push({ name, ok: false, err: String(e).slice(0, 200) });
@@ -140,7 +144,6 @@ const run = async () => {
 
   // ── Site-specific steps ────────────────────────────────────────────────
   if (STEPS) {
-    console.log(`  — site steps: ${STEPS}`);
     const mod = await import(pathToFileURL(resolve(STEPS)).href);
     await (mod.default ?? mod.steps)({ page, step, shot });
   }
@@ -152,7 +155,7 @@ const run = async () => {
   };
   writeFileSync(join(OUT, 'INTERACTIONS.json'), JSON.stringify(report, null, 2), 'utf8');
   emit({ ev: 'done', cmd: 'interact', passed: report.passed, total: report.total, exit: 0 });
-  console.log(`  → ${report.passed}/${report.total} ok · errors=${report.errors.length} · http>=400=${report.missing.length}`);
+  console.log(`interact: ${report.passed}/${report.total} steps ok · errors=${report.errors.length} · http>=400=${report.missing.length}`);
   await browser.close();
 };
-run();
+await run();
