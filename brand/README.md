@@ -41,7 +41,7 @@ konvertiert. Dann wird auch die SVG-Fassung font-unabhängig.
 
 Titelbild und Vorschaubild zeigen die Bengalkatze der Website: `art/render.mjs` nimmt deren Szene
 (`cat-hero`) Bild für Bild auf. Alle Seiten in den Bildern sind eigene (mlabesss, 3301-Yup, Hum).
-Der Klon neben dem Original ist ein echter Klon, die Zahlen kommen aus `evidence/`.
+`window.webp` ist ein echtes Bildschirmfoto der Oberfläche nach einem Lauf. Der Klon neben dem Original ist ein echter Klon, die Zahlen kommen aus `evidence/`.
 Schrift: Instrument Sans, Open Font License.
 
 ## Regeln

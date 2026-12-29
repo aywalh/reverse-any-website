@@ -25,7 +25,9 @@ npx playwright install chromium
 node bin/parity.mjs ui
 ```
 
-A window opens. Paste an address and watch it clone and measure.
+A window opens. Paste an address, press **Start run** and watch it clone and measure. On Windows you can also double-click `parity-ui.cmd`.
+
+<img width="100%" src="docs/readme/window.webp" alt="The Parity window after a run on mlabesss.vercel.app: every step is done, the measurements of original and clone match and it says Parity reached. The page itself is shown below.">
 
 **With Claude Code**, add the skill too:
 
