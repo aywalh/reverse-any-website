@@ -43,23 +43,6 @@ const wordmark = fill => `
 await shoot(wordmark('#0A0A0A'), { width: 260, height: 100, scale: 3, out: 'wordmark-dark.png' });
 await shoot(wordmark('#FAFAFA'), { width: 260, height: 100, scale: 3, out: 'wordmark-light.png' });
 
-// ── GitHub social preview (1280×640) ──────────────────────────────────────
-await shoot(`
-  <div style="width:1280px;height:640px;background:#0A0A0A;display:flex;flex-direction:column;
-              justify-content:center;padding:0 96px;box-sizing:border-box">
-    <div style="display:flex;align-items:center;gap:26px;margin-bottom:34px">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="86" height="86">${MARK('#FAFAFA')}</svg>
-      <span style="font-size:78px;font-weight:600;letter-spacing:-2px;color:#FAFAFA;line-height:1">parity</span>
-    </div>
-    <div style="font-size:32px;color:#A1A1AA;line-height:1.45;max-width:940px">
-      Source-first frontend reconstruction<br>with counter-measurement.
-    </div>
-    <div style="margin-top:46px;font-size:23px;color:#52525B;line-height:1.7">
-      <span style="color:#4ADE80">✓</span> scrollHeight&nbsp;&nbsp;56691&nbsp;&nbsp;→&nbsp;&nbsp;56691<br>
-      <span style="color:#4ADE80">✓</span> responsive&nbsp;&nbsp;&nbsp;15 Breiten&nbsp;&nbsp;→&nbsp;&nbsp;alle identisch
-    </div>
-  </div>`, { width: 1280, height: 640, out: 'og-image.png', transparent: false });
-
 // ── App-Icons ─────────────────────────────────────────────────────────────
 // Startmenue und Taskleiste liegen auf unbekanntem Grund, deshalb bringt das
 // App-Icon seinen eigenen mit: helle Marke auf #0A0A0A. Die Haelften stehen
