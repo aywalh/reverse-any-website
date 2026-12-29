@@ -21,12 +21,12 @@ The tool and the skill belong together: `bin/parity.mjs` does the work, and
    - Otherwise register `skills/parity/SKILL.md` from the clone wherever your
      skills live. Read it from the file — do not retype or summarise it.
 5. Verify both halves. `node bin/parity.mjs` with no arguments must list these
-   commands: capture, localize, fetch, serve, verify, interact, responsive,
+   commands: clone, capture, localize, fetch, serve, verify, interact, responsive,
    motion, depth, diff, pxdiff, ui. And the skill must be available under the
    name `parity`. If either is missing, report what happened and stop.
 
 Then tell the user where it was installed and hand them the first command:
 
-    node bin/parity.mjs capture https://target.tld capture/orig
+    node bin/parity.mjs clone https://target.tld out
 
 Do not reconstruct a site yet. Wait for the user to name one.

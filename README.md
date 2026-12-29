@@ -13,9 +13,11 @@ Free and open source. For Claude Code and any command line.
 
 **[Start](#start)** · [Proof](#same-questions-both-sides) · [Take one piece](#take-just-one-piece) · [Limits](#limits) · [Website](https://reverse-any-website.vercel.app)
 
+https://github.com/user-attachments/assets/fd7c82ab-f110-494d-8a27-8b187a43663f
+
 ## Start
 
-You need [Node.js](https://nodejs.org) 18 or newer.
+You need [Node.js](https://nodejs.org) 20 or newer.
 
 ```bash
 git clone https://github.com/aywalh/reverse-any-website
@@ -28,6 +30,14 @@ node bin/parity.mjs ui
 A window opens. Paste an address, press **Start run** and watch it clone and measure. On Windows you can also double-click `parity-ui.cmd`.
 
 <img width="100%" src="docs/readme/window.webp" alt="The Parity window after a run on mlabesss.vercel.app: every step is done, the measurements of original and clone match and it says Parity reached. The page itself is shown below.">
+
+**In the terminal** it is one command:
+
+```bash
+node bin/parity.mjs clone https://example.com out
+```
+
+It clones the page, measures the original and the clone and gives one verdict.
 
 **With Claude Code**, add the skill too:
 
@@ -91,7 +101,8 @@ node bin/parity.mjs extract https://example.com --selector ".card" --trigger hov
 - **Handles heavy pages:** Three.js, WebGL, Rive, Lottie, GSAP, canvas.
 - **Finds hidden files** that only load once the page runs.
 - **Blocks forms and trackers** in the clone from calling the real servers.
-- **Works in scripts:** `diff` fails when anything is different.
+- **Clones whole sites:** `clone <url> <dir> --all` takes every page it finds, up to 300 unless you raise it.
+- **Works in scripts:** exit code 0 means everything matches, 1 means it doesn't, 2 means no verdict.
 
 [All commands](docs/readme/COMMANDS.md) · [How it works](docs/readme/HOW-IT-WORKS.md) · [Case study: oryzo.ai](docs/case-studies/oryzo-ai/)
 

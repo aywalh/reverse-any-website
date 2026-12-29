@@ -27,6 +27,8 @@ Rebuild any website on your own PC, then prove the clone matches the original.
 **What you get**
 
 - Whole pages: Parity downloads the page with its original code and runs it locally.
+- One command: `node bin/parity.mjs clone <url> out` clones, measures both sides and gives a verdict.
+- Several pages at once with `--all`.
 - The proof: the same checks run on the original and the clone, and `diff` fails when anything is different.
 - Single pieces: take one card, hover or text effect out of a page and measure its timing.
 - A window for all of it: `node bin/parity.mjs ui`

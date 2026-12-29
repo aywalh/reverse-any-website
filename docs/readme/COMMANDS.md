@@ -12,6 +12,20 @@ node bin/parity.mjs --install
 Setup checks the environment and optionally installs the interface — see [Setup](#setup). Then the actual run:
 
 ```bash
+node bin/parity.mjs clone https://target.tld out
+```
+
+Clones the page, serves it, runs the same probes on the original and the clone and prints one verdict. Exit code 0 means parity, 1 means differences (listed), 2 means no verdict. Run it again on the same directory after an edit: your changes and the source reports are kept, only the clone is measured again.
+
+```
+✓ parity: 13 checks equal
+51s · 1 page(s) in out/clone · details out/parity.json, screenshots in out/capture
+next: parity serve out/clone 4173
+```
+
+The same thing by hand, one command at a time:
+
+```bash
 node bin/parity.mjs capture   https://target.tld capture/orig
 node bin/parity.mjs localize  https://target.tld clone
 node bin/parity.mjs fetch     https://target.tld clone clone/index.html
@@ -34,16 +48,18 @@ node bin/parity.mjs diff   capture/orig capture/clone
 
 | | | |
 |---|---|---|
+| `clone` | `<url> [dir] [options]` | everything in one call: clone, serve, measure both sides, verdict. `--all`, `--pages`, `--freeze`, `--motion`, `--steps`, `--media` |
 | `capture` | `<url> [out]` | baseline: resource entries across 3 load phases, console, failed requests, runtime globals, screenshots |
-| `localize` | `<url> <out>` | fetch the pristine server HTML, strip tracking, install the guard |
+| `localize` | `<url> <out> [--allow h]` | fetch server HTML, remove known trackers, install the page-level guard |
+| `clone-site` | `<url> <out> [options]` | discover, clone, resume and optionally verify several pages |
 | `fetch` | `<origin> <out> [seed]` | recursive asset discovery through HTML, CSS and JS bundles |
 | `serve` | `[root] [port]` | static server with MIME types for `.wasm`/`.buf`/`.sog`/`.riv` + range requests |
-| `verify` | `<url> <out> [--shots] [--freeze]` | metrics, per-canvas contrast, 404s, screenshots at 5 scroll marks |
+| `verify` | `<url> <out> [--shots] [--freeze[=ms]] [--local-only]` | metrics, per-canvas contrast, 404s, screenshots at 5 scroll marks |
 | `interact` | `<url> <out> [--steps m]` | interaction matrix — generic, optionally with site steps |
 | `responsive` | `<url> <out>` | sweep across 15 widths, **measuring** breakpoints instead of assuming them |
 | `motion` | `<url> [out]` | measure the motion layer: curves, durations, libraries |
-| `depth` | `<url> [out]` | measure reach: how far the wheel still drives the page |
-| `diff` | `<source> <clone>` | evaluate the counter-measurement — exit 1 on any difference |
+| `depth` | `<url> [out] [--step=px] [--max=n] [--quiet=n]` | report document height when the page moves, or wheel input that still changes the scene |
+| `diff` | `<source> <clone> [--verbose]` | evaluate the counter-measurement — exit 1 on any difference. Prints only what differs; `--verbose` prints the full table |
 | `pxdiff` | `<a.png> <b.png>` | compare a screenshot pair pixel by pixel — only meaningful with `--freeze` |
 
 **Selective extraction** — one element instead of the whole page:
@@ -64,9 +80,28 @@ node bin/parity.mjs diff   capture/orig capture/clone
 | `install` | `[--ui\|--no-ui]` | check the environment, optionally install the interface |
 | `ui` | `[port] [--no-window]` | interface: runs the sequence and shows it live |
 
-Measuring commands also accept `--json` and then write NDJSON instead of text.
+Every command prints a short summary. `--verbose` prints everything, `--json` prints events, and the report files always hold the complete data. `parity <command> --help` shows how to use one command.
 
-Node standard library plus Playwright. Nothing else.
+For a local-only measurement, use `parity verify http://127.0.0.1:4173/ capture/clone --local-only`. It accepts a literal HTTP loopback address (`127.0.0.1` or `[::1]`), supplies only `GET`/`HEAD` from that exact origin and blocks redirects, WebSockets and service workers. It is not an OS-level network sandbox.
+
+Node 20 or newer, its standard library and Playwright. Nothing else.
+
+## Multi-page clone
+
+```bash
+node bin/parity.mjs clone-site https://example.com clone --list
+node bin/parity.mjs clone-site https://example.com clone --max 20 --concurrency 8 --verify
+node bin/parity.mjs clone-site https://example.com clone --pages '@routes.txt'
+node bin/parity.mjs clone-site https://example.com clone --retry-failed
+```
+
+- Select pages with one of `--single`, `--pages '/a,/b'`, `--pages '@routes.txt'`, `--pick`, `--list`, or `--retry-failed`. The route file takes one route or same-origin URL per line. `--list` writes `pages-found.json` without cloning. `--retry-failed` reuses `failed.json` without discovery.
+- `--max` caps pages, not requests (default 300 for discovery). `--concurrency` controls workers (default 8; use 1–32 for clone runs). Asset discovery starts as each page is processed; subsequent runs reuse available files and update `pages.json` and `ASSETS.json` without dropping unrelated entries.
+- Foreign image hosts are reported in `ASSETS.json`. To download images from an approved exact host, use `--media media.example.com`; `--media-pages '/,/apps'` limits that to the homepage and the `/apps` section. Without that filter, the approval applies to every selected page.
+- `--verify` starts a loopback server and tests one selected page per route type. It may retry eligible missing assets and recheck the sample, then reports 404s, loaded images and console errors by type. This is a local smoke test, not a comparison with the live site.
+- `parity clone <url> <dir> --all` clones the site and measures one page per page type against the original.
+- If the site ships a new version during the crawl, the affected pages are fetched again so they match the files on disk. Pages you edited are never overwritten.
+
 
 ## Selective extraction
 
@@ -117,7 +152,7 @@ Opens its own window — Chrome or Edge in app mode, no address bar, its own tas
 
 You watch the **404 loop** — round 1 fetches what is written in HTML, CSS and JS; round 2 fetches what only the runtime ever asks for — the **counter-measurement** filling in row by row, and **screenshot pairs** at identical scroll marks with a blend slider.
 
-The interface adds nothing to the engine. It starts the same commands and reads their `--json` output: one NDJSON event per line, streamed to the browser over SSE. Without the flag, terminal behaviour is unchanged.
+The interface runs the same measurement commands and reads their `--json` output: one NDJSON event per line, streamed to the browser over SSE.
 
 ```bash
 node bin/parity.mjs diff capture/orig capture/clone --json
