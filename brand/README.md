@@ -24,9 +24,9 @@ alles andere ein Widerspruch in sich.
 | `wordmark-{dark,light}.svg` | Wortmarke, editierbar |
 | `wordmark-{dark,light}.png` | Wortmarke, **kanonisch** (@3x) |
 | `og-image.png` | GitHub Social Preview, 1280×640 |
-| `fur/` | malt das Fell: README-Grafiken in `docs/readme/` und `og-image.png` |
+| `art/` | zeichnet die README-Bilder in `docs/readme/` und `og-image.png` |
 
-Neu erzeugen: `node brand/render.mjs` (Marke, Icons) und `node brand/fur/render.mjs` (Fell)
+Neu erzeugen: `node brand/render.mjs` (Marke, Icons) und `node brand/art/render.mjs` (README-Bilder)
 
 ## Warum PNG bei der Wortmarke kanonisch ist
 
@@ -37,11 +37,11 @@ Fassung; die SVGs sind zum Weiterbearbeiten da.
 Für eine endgültige Produktions-Wortmarke gehört der Text in einem Vektoreditor in Pfade
 konvertiert. Dann wird auch die SVG-Fassung font-unabhängig.
 
-## Das Fell
+## Die Bilder
 
-Zwei Hälften eines gestreiften Katzenkissens, „par“ und „ity“. Die Streifen laufen über die Naht und
-passen nur, wenn beide Hälften genau sitzen. Farben: Fell `#D69654`, Streifen `#2C1B13`, Schrift
-`#FAECD4`, Grund `#1B1A18`. Das Fell ist Illustration, die Marke oben bleibt davon unberührt.
+Eine erfundene Wüstenseite, dieselbe Welt wie auf der Website. Links das Original, rechts der Klon, dessen
+Kacheln an ihren Platz rutschen. Die Landschaft ist gerechnet (`art/dune.js`), kein Foto. Die Zahlen liest
+`art/render.mjs` aus `evidence/`. Schriften: Redaction und Instrument Sans, beide unter der Open Font License.
 
 ## Regeln
 

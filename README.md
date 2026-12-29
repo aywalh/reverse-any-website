@@ -1,6 +1,6 @@
 <picture>
   <source media="(max-width: 543px)" srcset="docs/readme/hero-s.svg">
-  <img width="100%" src="docs/readme/hero.svg" alt="Two halves of a striped cat cushion, original and clone, slide together and read parity.">
+  <img width="100%" src="docs/readme/hero.svg" alt="A website cut in the middle: the original on the left, the clone on the right. The scattered tiles of the clone slide into place and the picture reads Parity. Both halves show the same numbers.">
 </picture>
 
 # Parity
@@ -42,7 +42,7 @@ Another agent? Give it [PROMPT.md](PROMPT.md).
 
 <picture>
   <source media="(max-width: 543px)" srcset="docs/readme/widths-s.svg">
-  <img width="100%" src="docs/readme/widths.svg" alt="Pairs of striped bars: the page height of rust-lang.org at 15 screen widths. Original and clone are equally tall every time.">
+  <img width="100%" src="docs/readme/widths.svg" alt="Pairs of bars filled with a desert sunset: the page height of rust-lang.org at 15 screen widths. Original and clone are equally tall every time.">
 </picture>
 
 ## Same questions, both sides
@@ -55,7 +55,7 @@ Parity asks the original and the clone the same questions and compares the answe
 | [rust-lang.org](evidence/rust-lang.org/) | 3,490 | 9/9 | equal |
 | [dogstudio.co](evidence/dogstudio.co/) | 3,800 | 13/13 | equal |
 
-Every number is the same for the original and the clone. Check it without going online:
+Every number is the same for the original and the clone. The ones in the title picture are from oryzo.ai. Check it without going online:
 
 ```bash
 node bin/parity.mjs diff evidence/oryzo.ai/source evidence/oryzo.ai/clone
@@ -67,7 +67,7 @@ If nothing could be measured, Parity says so. [igloo.inc](evidence/igloo.inc/) s
 
 <picture>
   <source media="(max-width: 543px)" srcset="docs/readme/piece-s.svg">
-  <img width="100%" src="docs/readme/piece.svg" alt="A web page made of striped fur. One white card lifts out and leaves its outline behind.">
+  <img width="100%" src="docs/readme/piece.svg" alt="A button lifts out of a web page and grows. A pointer moves over it and it turns orange.">
 </picture>
 
 ## Take just one piece
@@ -99,7 +99,5 @@ node bin/parity.mjs extract https://example.com --selector ".card" --trigger hov
 - **Don't put clones online.** Pictures, fonts and brands belong to their owners. [More](NOTICE.md)
 
 <br>
-
-<img width="100%" src="docs/readme/end.svg" alt="Two striped ears and a tail look over the edge.">
 
 [Report a bug](https://github.com/aywalh/reverse-any-website/issues) · [MIT License](LICENSE) · [parity-ui.vercel.app](https://parity-ui.vercel.app) · Made by [aywalh](https://github.com/aywalh) · [@mlabesss](https://x.com/mlabesss)

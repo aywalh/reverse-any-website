@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><title>README pictures</title><!-- drawn by render.mjs -->
+<style>
+@font-face{font-family:Red;src:url(Redaction.woff2)}
+@font-face{font-family:Sans;src:url(InstrumentSans.ttf);font-weight:400 700}
+*{box-sizing:border-box;margin:0}
+html,body{background:transparent;font-family:Sans;color:#ede6da}
+section{position:relative;overflow:hidden}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+nav{position:absolute;left:64px;right:64px;top:42px;display:flex;gap:42px;align-items:center;font-size:23px}
+nav svg{width:42px;height:42px;margin-right:auto}
+nav i{font-style:normal;padding:13px 26px;border-radius:30px;background:#ede6da;color:#1b1a18}
+h1{position:absolute;left:0;right:0;text-align:center;font:400 430px/1 Red;letter-spacing:-.025em}
+.c{position:absolute;bottom:52px;width:350px;height:200px;border-radius:18px;padding:24px 26px;background:#1b1512e0;font-size:23px;line-height:1.3;color:#cfc4b4}
+.c b{display:block;font:400 62px/1.12 Red;color:#ede6da;margin:8px 0 2px}
+#hero{width:1600px;height:900px}#hero h1{top:138px}
+#hero-s{width:900px;height:860px}#hero-s h1{top:170px;font-size:300px}#hero-s nav{left:44px;right:44px;font-size:34px}#hero-s nav svg{width:56px;height:56px}#hero-s nav i{padding:14px 32px}
+#hero-s .c{width:390px;height:230px;bottom:44px;font-size:33px;padding:24px 28px}#hero-s .c b{font-size:78px}
+/* the made-up hotel page a piece is taken from */
+#page{width:1600px;height:1000px}#page h1{left:64px;top:190px;text-align:left;font-size:132px;line-height:.98}#page .n{font:400 38px Red;margin-right:auto}
+#page p{position:absolute;left:68px;top:485px;font-size:28px;line-height:1.4;width:520px}
+#page .c{bottom:52px;height:216px;padding:26px}#page .c b{font-size:42px;margin:0 0 12px}
+</style>
+<section id="hero"><canvas width="1600" height="900" data-k="0"></canvas>
+<nav><svg viewBox="8 8 48 48" fill="#ede6da"><path d="M8 8h22v48H8zM34 8h22v48H34z"/></svg><span>Proof</span><span>Commands</span><span>Limits</span><i>Get Parity</i></nav>
+<h1>Parity</h1>
+<div class="c" style="left:64px">Original<b data-v="height"></b>page height</div><div class="c" style="left:432px">Original<b data-v="images"></b>images loaded</div>
+<div class="c" style="left:818px">Clone<b data-v="height"></b>page height</div><div class="c" style="left:1186px">Clone<b data-v="images"></b>images loaded</div></section>
+<section id="hero-s"><canvas width="900" height="860" data-k="0"></canvas>
+<nav><svg viewBox="8 8 48 48" fill="#ede6da"><path d="M8 8h22v48H8zM34 8h22v48H34z"/></svg><i>Get Parity</i></nav><h1>Parity</h1>
+<div class="c" style="left:44px">Original<b data-v="height"></b>page height</div><div class="c" style="left:466px">Clone<b data-v="height"></b>page height</div></section>
+<section id="page"><canvas width="1600" height="1000" data-k="0"></canvas>
+<nav><span class="n">Dunehouse</span><span>Rooms</span><span>The desert</span><span>Getting here</span><i>Book a night</i></nav>
+<h1>The loudest thing<br>here is the wind</h1><p>Nine rooms at the edge of the sand. No screens, no schedule, breakfast whenever you wake up.</p>
+<div class="c" style="left:64px"><b>Rooms</b>Clay walls, open roof</div><div class="c" style="left:438px"><b>Walks</b>Leave before sunrise</div><div class="c" style="left:812px"><b>Dinner</b>One table, one pot</div><div class="c" style="left:1186px"><b>Stars</b>Bring a blanket</div></section>
+<section id="dusk" style="width:1600px;height:620px"><canvas width="1600" height="620" data-k="4"></canvas></section>
+<script src="dune.js"></script><script>document.querySelectorAll('canvas').forEach(c => dune(c, +c.dataset.k))</script>
