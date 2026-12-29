@@ -4,6 +4,11 @@
 // otherwise "--json" ends up as a seed file in fetch-assets and behind
 // --steps in interact. One place, all callers.
 export const JSON_MODE = process.argv.includes('--json');
+// Text output is short by default; --verbose adds the per-item lines. The
+// complete data is always in the report files either way.
+export const VERBOSE = process.argv.includes('--verbose');
+if (VERBOSE) process.argv = process.argv.filter(a => a !== '--verbose');
+export const detail = (...a) => { if (VERBOSE) console.log(...a); };
 
 if (JSON_MODE) {
   process.argv = process.argv.filter(a => a !== '--json');

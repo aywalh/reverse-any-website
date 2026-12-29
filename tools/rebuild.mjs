@@ -109,7 +109,7 @@ const nameOf = (node, i, seen) => {
 };
 
 // ── Markup ──────────────────────────────────────────────────────────────────
-const VOID = new Set(['img', 'br', 'hr', 'input', 'source']);
+const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 const esc = s => String(s).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
 
 const buildMarkup = (node, cls, depth, classAttr) => {
@@ -120,7 +120,7 @@ const buildMarkup = (node, cls, depth, classAttr) => {
   if (node.label) attrs.push(`aria-label="${esc(node.label)}"`);
   if (tag === 'a') attrs.push('href="#"');
   if (tag === 'img') attrs.push(`src="" alt="${esc(node.label || '')}"`);
-  if (VOID.has(tag)) return `${pad}<${tag} ${attrs.join(' ')}>`;
+  if (VOID.has(tag)) return `${pad}<${tag} ${attrs.join(' ')}${classAttr === 'className' ? ' /' : ''}>`;
 
   const seen = new Set();
   const kids = (node.children || []).map((c, i) =>
@@ -172,8 +172,11 @@ const readableTransform = v => {
   const [a, b, c, d, e, f] = mm[1].split(',').map(Number);
   if ([a, b, c, d, e, f].some(n => !Number.isFinite(n))) return v;
   const round = n => Math.abs(n) < 1e-4 ? 0 : Math.round(n * 1000) / 1000;
-  const scaleX = round(Math.hypot(a, b));
-  const scaleY = round((a * d - b * c) / (Math.hypot(a, b) || 1));
+  const sx = Math.hypot(a, b), sy = Math.hypot(c, d);
+  // Rotation + scale has orthogonal basis vectors; preserve skew or a degenerate basis verbatim.
+  if (sx < 1e-8 || sy < 1e-8 || Math.abs(a * c + b * d) > 1e-7 * sx * sy) return v;
+  const scaleX = round(sx);
+  const scaleY = round((a * d - b * c) / sx);
   const rotate = round((Math.atan2(b, a) * 180) / Math.PI);
   const out = [];
   if (round(e) || round(f)) out.push(round(f) && !round(e) ? `translateY(${round(f)}px)`
@@ -226,7 +229,7 @@ const keyframeBlock = () => {
 // For click/scroll/drag a class carries the state — CSS alone cannot, and a
 // rebuild should not pretend it can.
 const STATE_CLASS = { click: 'is-active', touch: 'is-active', scroll: 'is-visible', drag: 'is-active', pointer: 'is-active', idle: 'is-active', focus: null, hover: null, load: null, loop: null };
-const stateClass = STATE_CLASS[trigger] ?? 'is-active';
+const stateClass = Object.hasOwn(STATE_CLASS, trigger) ? STATE_CLASS[trigger] : 'is-active';
 
 const stateSelector =
   trigger === 'hover' ? `.${ROOT}:hover`
@@ -522,7 +525,8 @@ if (SHOT) {
     await p.goto(pathToFileURL(resolvePath(DIR, 'rebuilt/index.html')).href, { waitUntil: 'load', timeout: 20000 });
     await p.waitForTimeout(1200);
     if (stateClass) await p.evaluate(c => document.querySelector('.' + c.root)?.classList.add(c.cls), { root: ROOT, cls: stateClass });
-    else if (trigger === 'hover') await p.locator('.' + ROOT).first().hover().catch(() => {});
+    else if (trigger === 'hover') await p.locator('.' + ROOT).first().hover();
+    else if (trigger === 'focus') await p.locator('.' + ROOT).first().focus();
     await p.waitForTimeout(Math.min(1500, dur + 300));
     await p.locator('#stage').screenshot({ path: join(DIR, 'preview-rebuilt.png'), timeout: 8000 });
     m.previews = { ...m.previews, rebuilt: 'preview-rebuilt.png' };

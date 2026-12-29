@@ -1,17 +1,18 @@
-// How far does a page actually go? On a normal page that is scrollHeight. On a
-// page whose html/body cannot overflow, scrollHeight is one viewport and says
-// nothing — the wheel is driving a canvas, and the content lives there.
+// A normal page exposes its extent through the scrolling element. A locked
+// shell may instead drive its content with wheel input; document height alone
+// cannot tell the two apart.
 //
-// Usage: node tools/depth.mjs <url> [outDir] [--step=px] [--max=n]
+// Usage: node tools/depth.mjs <url> [outDir] [--step=px] [--max=n] [--quiet=n]
 //
-// The clock is pinned exactly as in `verify --freeze`, so a frame that differs
-// differs because the wheel moved something, not because time passed. Without
-// that, a page with animated water changes every frame and the measurement is
-// noise. Reports how far the wheel travels before the page stops responding.
-import { chromium } from 'playwright';
+// Drive the same amount of JavaScript clock time each turn, just as with
+// `verify --freeze`. A continuously animated scene may still change without
+// input, so wheel travel is an estimate, not proof that the wheel caused it.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { emit } from './_emit.mjs';
+import { openBrowser, freezeClock, failWith } from './_browser.mjs';
+
+failWith('depth');
 
 const URL_ = process.argv[2];
 const OUT = process.argv[3] && !process.argv[3].startsWith('--') ? process.argv[3] : null;
@@ -20,9 +21,7 @@ const STEP = num('step', 600);      // wheel px per turn
 const MAX = num('max', 140);        // give up after this many turns
 const QUIET = num('quiet', 6);      // turns without change that count as the end
 const TICK = 260;                   // virtual ms handed out per turn
-if (!URL_) { console.error('usage: node tools/depth.mjs <url> [outDir] [--step=px] [--max=n]'); process.exit(2); }
-
-const EPOCH = new Date('2026-01-01T00:00:00Z');
+if (!URL_) { console.error('usage: node tools/depth.mjs <url> [outDir] [--step=px] [--max=n] [--quiet=n]'); process.exit(2); }
 
 // A coarse fingerprint: every canvas downscaled to 24x24 plus the text and the
 // document's own scroll position. Coarse on purpose — it must survive dithering
@@ -41,15 +40,17 @@ const fingerprint = () => {
     } catch { parts.push('x'); }
   }
   parts.push('t' + document.body.innerText.replace(/\s+/g, '').length);
-  parts.push('y' + Math.round(window.scrollY));
-  return parts.join('|');
+  return {
+    frame: parts.join('|'),
+    y: window.scrollY,
+    height: document.scrollingElement?.scrollHeight ?? document.documentElement.scrollHeight,
+  };
 };
 
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+const browser = await openBrowser();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
-await page.clock.install({ time: EPOCH });
-await page.clock.pauseAt(EPOCH);
+await freezeClock(page);
 await page.goto(URL_, { waitUntil: 'domcontentloaded', timeout: 90000 });
 await page.waitForLoadState('networkidle', { timeout: 60000 }).catch(() => {});
 await page.waitForTimeout(9000);
@@ -59,11 +60,9 @@ const locked = await page.evaluate(() =>
   ['hidden', 'clip'].includes(getComputedStyle(document.documentElement).overflowY)
   || ['hidden', 'clip'].includes(getComputedStyle(document.body).overflowY)
   || getComputedStyle(document.body).position === 'fixed');
-const docHeight = await page.evaluate(() => document.documentElement.scrollHeight);
-
 await page.mouse.move(720, 460);
 let prev = await page.evaluate(fingerprint);
-let quiet = 0, turns = 0, changes = 0, lastChange = 0;
+let quiet = 0, turns = 0, changes = 0, lastChange = 0, scrolls = false;
 
 for (let i = 1; i <= MAX; i++) {
   await page.mouse.wheel(0, STEP);
@@ -71,31 +70,30 @@ for (let i = 1; i <= MAX; i++) {
   await page.clock.runFor(TICK);
   const now = await page.evaluate(fingerprint);
   turns = i;
-  if (now !== prev) { changes++; lastChange = i; quiet = 0; } else quiet++;
+  const moved = now.y !== prev.y;
+  const changed = moved || now.frame !== prev.frame;
+  if (moved) scrolls = true;
+  if (changed) { changes++; lastChange = i; quiet = 0; } else quiet++;
   prev = now;
-  emit({ ev: 'row', kind: 'depth', label: `turn ${i}`, source: `${i * STEP}px`, clone: now === prev ? 'same' : 'changed', match: true });
+  emit({ ev: 'row', kind: 'depth', label: `turn ${i}`, source: `${i * STEP}px`, clone: changed ? 'changed' : 'same', match: true });
   if (quiet >= QUIET) break;
 }
 
 const travel = lastChange * STEP;
 const report = {
   url: URL_, at: new Date().toISOString(),
-  scrollLocked: locked, docHeight,
+  scrollLocked: locked, docHeight: prev.height,
   step: STEP, turns, changes, lastChangeTurn: lastChange,
   travel,                       // wheel px that still changed something
   // Which axis actually carries the content? The overflow style is a hint, not
   // the answer: a page can be scrollable in principle and still hold everything
   // in a canvas the wheel drives. Ask what moved instead.
-  scrolls: docHeight > 900,
-  reach: docHeight > 900 ? docHeight : travel,
-  unit: docHeight > 900 ? 'document px' : 'wheel px',
+  scrolls,
+  reach: scrolls ? prev.height : travel,
+  unit: scrolls ? 'document px' : 'wheel px',
 };
 if (OUT) { mkdirSync(OUT, { recursive: true }); writeFileSync(join(OUT, 'DEPTH.json'), JSON.stringify(report, null, 2), 'utf8'); }
 emit({ ev: 'done', cmd: 'depth', ...report, exit: 0 });
 
-console.log(`\n${URL_}
-  Document: ${docHeight}px ${locked ? '(overflow locked — the value says nothing)' : ''}
-  ${turns} wheel turns of ${STEP}px · ${changes} of them changed the frame
-  last change at turn ${lastChange} → ${travel.toLocaleString('en-US')} px of wheel travel
-  Reach: ${report.reach.toLocaleString('en-US')} ${report.unit}\n`);
+console.log(`depth: reach ${report.reach} ${report.unit} · ${changes}/${turns} wheel turns changed the frame${locked ? ' · overflow style suggests a locked document' : ''}`);
 await browser.close();
