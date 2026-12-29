@@ -4,9 +4,26 @@ Every run in this repository, probe by probe. Each number comes from a file in [
 
 ## The runs
 
-Six targets reached parity. One did not produce a result at all, and that one is in here on purpose.
+Seven targets reached parity. One did not produce a result at all, and that one is in here on purpose.
 
 Every number below comes from a file you can open. Nothing is summarised by hand.
+
+### mlabesss.vercel.app — the page in the pictures
+
+My own page: a glossary where every topic is a flower, drawn with WebGL. Measured on 2026-12-29 at `/themen`.
+
+| Probe | Original | Clone | |
+|---|---|---|---|
+| Scroll height | 4930 px | 4930 px | ✓ |
+| Canvas elements | 2 | 2 | ✓ |
+| …actually rendering | the 1st | the 1st | ✓ |
+| Images loaded | 1 / 1 | 1 / 1 | ✓ |
+| Font faces | 1 | 1 | ✓ |
+| Console errors | 0 | 0 | ✓ |
+| Interaction steps | 9 / 9 | 9 / 9 | ✓ |
+| Responsive widths | 15 measured | all identical | ✓ |
+
+→ [`evidence/mlabesss.vercel.app/`](../../evidence/mlabesss.vercel.app/)
 
 ### oryzo.ai — Three.js, Rive/wasm, Gaussian splats
 

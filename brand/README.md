@@ -26,7 +26,7 @@ alles andere ein Widerspruch in sich.
 | `og-image.png` | GitHub Social Preview, 1280×640 |
 | `art/` | zeichnet die README-Bilder in `docs/readme/` und `og-image.png` |
 
-Neu erzeugen: `node brand/render.mjs` (Marke, Icons) und `node brand/art/render.mjs` (README-Bilder)
+Neu erzeugen: `node brand/render.mjs` (Marke, Icons) und `node brand/art/render.mjs <cat-hero> <klon>` (README-Bilder)
 
 ## Warum PNG bei der Wortmarke kanonisch ist
 
@@ -39,9 +39,10 @@ konvertiert. Dann wird auch die SVG-Fassung font-unabhängig.
 
 ## Die Bilder
 
-Eine erfundene Wüstenseite, dieselbe Welt wie auf der Website. Links das Original, rechts der Klon, dessen
-Kacheln an ihren Platz rutschen. Die Landschaft ist gerechnet (`art/dune.js`), kein Foto. Die Zahlen liest
-`art/render.mjs` aus `evidence/`. Schriften: Redaction und Instrument Sans, beide unter der Open Font License.
+Titelbild und Vorschaubild zeigen die Bengalkatze der Website: `art/render.mjs` nimmt deren Szene
+(`cat-hero`) Bild für Bild auf. Alle Seiten in den Bildern sind eigene (mlabesss, 3301-Yup, Hum).
+Der Klon neben dem Original ist ein echter Klon, die Zahlen kommen aus `evidence/`.
+Schrift: Instrument Sans, Open Font License.
 
 ## Regeln
 

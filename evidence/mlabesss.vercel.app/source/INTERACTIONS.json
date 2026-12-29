@@ -1,0 +1,83 @@
+{
+  "url": "https://mlabesss.vercel.app/themen",
+  "steps": null,
+  "at": "2026-12-29T08:21:18.470Z",
+  "passed": 9,
+  "total": 9,
+  "results": [
+    {
+      "name": "document-state",
+      "ok": true,
+      "value": {
+        "title": "All topics – mlabesss",
+        "htmlClass": "leise-rollen",
+        "bodyClass": "wiese-an",
+        "scrollHeight": 4930
+      }
+    },
+    {
+      "name": "preloader-state",
+      "ok": true,
+      "value": []
+    },
+    {
+      "name": "canvases",
+      "ok": true,
+      "value": [
+        {
+          "w": 300,
+          "h": 150
+        },
+        {
+          "w": 1080,
+          "h": 945
+        }
+      ]
+    },
+    {
+      "name": "nav-links",
+      "ok": true,
+      "value": [
+        "Graphics & 3D",
+        "Gaming",
+        "Websites",
+        "Apps",
+        "Security",
+        "Programming languages",
+        "Data formats",
+        "Backend & operations",
+        "AI",
+        "Media & design"
+      ]
+    },
+    {
+      "name": "nav-hover",
+      "ok": true,
+      "value": "none|1"
+    },
+    {
+      "name": "buttons",
+      "ok": true,
+      "value": [
+        "Back to top"
+      ]
+    },
+    {
+      "name": "forms",
+      "ok": true,
+      "value": []
+    },
+    {
+      "name": "scroll-to-bottom",
+      "ok": true,
+      "value": 4030
+    },
+    {
+      "name": "mobile-menu-toggle",
+      "ok": true,
+      "value": "no mobile toggle found"
+    }
+  ],
+  "errors": [],
+  "missing": []
+}

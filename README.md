@@ -1,6 +1,8 @@
 <picture>
-  <source media="(max-width: 543px)" srcset="docs/readme/hero-s.svg">
-  <img width="100%" src="docs/readme/hero.svg" alt="A website cut in the middle: the original on the left, the clone on the right. The scattered tiles of the clone slide into place and the picture reads Parity. Both halves show the same numbers.">
+  <source media="(max-width: 543px) and (prefers-reduced-motion: reduce)" srcset="docs/readme/hero-s-still.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/hero-still.webp">
+  <source media="(max-width: 543px)" srcset="docs/readme/hero-s.webp">
+  <img width="100%" src="docs/readme/hero.webp" alt="Reverse any website. Prove it's 1:1. A Bengal cat sleeps with its head on a laptop. The pages on the screen change and colour its fur, and once it opens an eye.">
 </picture>
 
 # Parity
@@ -41,21 +43,22 @@ Another agent? Give it [PROMPT.md](PROMPT.md).
 <br>
 
 <picture>
-  <source media="(max-width: 543px)" srcset="docs/readme/widths-s.svg">
-  <img width="100%" src="docs/readme/widths.svg" alt="Pairs of bars filled with a desert sunset: the page height of rust-lang.org at 15 screen widths. Original and clone are equally tall every time.">
+  <source media="(max-width: 543px)" srcset="docs/readme/proof-s.svg">
+  <img width="100%" src="docs/readme/proof.svg" alt="The same web page twice: the original on the left, its clone on the right. Both scroll together past rows of coloured flowers and look the same. Both are equally tall.">
 </picture>
 
 ## Same questions, both sides
 
-Parity asks the original and the clone the same questions and compares the answers. In the picture, the left half of each bar is the original and the right half is the clone.
+Parity asks the original and the clone the same questions and compares the answers. The picture shows my own page [mlabesss](https://mlabesss.vercel.app/themen) next to its clone.
 
 | Site | Height (px) | Images | 15 widths |
 |---|---:|---:|:---:|
+| [mlabesss](evidence/mlabesss.vercel.app/) | 4,930 | 1/1 | equal |
 | [oryzo.ai](evidence/oryzo.ai/) | 56,691 | 39/39 | equal |
 | [rust-lang.org](evidence/rust-lang.org/) | 3,490 | 9/9 | equal |
 | [dogstudio.co](evidence/dogstudio.co/) | 3,800 | 13/13 | equal |
 
-Every number is the same for the original and the clone. The ones in the title picture are from oryzo.ai. Check it without going online:
+Every number is the same for the original and the clone. Check it without going online:
 
 ```bash
 node bin/parity.mjs diff evidence/oryzo.ai/source evidence/oryzo.ai/clone
@@ -67,7 +70,7 @@ If nothing could be measured, Parity says so. [igloo.inc](evidence/igloo.inc/) s
 
 <picture>
   <source media="(max-width: 543px)" srcset="docs/readme/piece-s.svg">
-  <img width="100%" src="docs/readme/piece.svg" alt="A button lifts out of a web page and grows. A pointer moves over it and it turns orange.">
+  <img width="100%" src="docs/readme/piece.svg" alt="A pink flower lifts out of the page and grows. A pointer moves over it and its label turns gold.">
 </picture>
 
 ## Take just one piece
@@ -100,4 +103,4 @@ node bin/parity.mjs extract https://example.com --selector ".card" --trigger hov
 
 <br>
 
-[Report a bug](https://github.com/aywalh/reverse-any-website/issues) · [MIT License](LICENSE) · [parity-ui.vercel.app](https://parity-ui.vercel.app) · Made by [aywalh](https://github.com/aywalh) · [@mlabesss](https://x.com/mlabesss)
+[Report a bug](https://github.com/aywalh/reverse-any-website/issues) · [MIT License](LICENSE) · [Website](https://reverse-any-website.vercel.app) · Made by [aywalh](https://github.com/aywalh) · [@mlabesss](https://x.com/mlabesss)
